@@ -158,6 +158,41 @@
     <div class="msg" id="bmsmsg"></div>
   </div>
   <div class="card">
+    <h2>DC-DC charger</h2>
+    <dl>
+      <dt>Charger</dt><dd id="chg_state">…</dd>
+      <dt>Stage</dt><dd id="chg_stage">…</dd>
+      <dt>To house</dt><dd id="chg_out">…</dd>
+      <dt>Alternator</dt><dd id="chg_alt">…</dd>
+      <dt>Ignition</dt><dd id="chg_ign">…</dd>
+      <dt>Temps</dt><dd id="chg_temps">…</dd>
+      <dt>Faults</dt><dd id="chg_faults">…</dd>
+      <dt>Today</dt><dd id="chg_today">…</dd>
+      <dt>Lifetime</dt><dd id="chg_total">…</dd>
+      <dt>Current limit</dt><dd id="chg_limit">…</dd>
+    </dl>
+    <form id="chglimitform" style="margin-top: 0.75rem; align-items: center;">
+      <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.35rem;">Limit
+        <select id="chg_limit_sel" style="font: inherit; border-radius: 6px; border: 1px solid #2a3441; background: #12161c; color: #dde3ea; padding: 0.45rem 0.6rem;">
+          <option value="10">10 A</option><option value="20">20 A</option>
+          <option value="30">30 A</option><option value="40">40 A</option>
+          <option value="50">50 A</option><option value="60">60 A</option>
+        </select></label>
+      <button type="submit" id="chg_limit_btn">Set limit</button>
+    </form>
+    <div class="msg" id="chglimitmsg"></div>
+    <form id="chgform" style="margin-top: 0.75rem; flex-wrap: wrap; align-items: center;">
+      <label style="font-size: 0.85rem; flex-basis: 100%;"><input type="checkbox" id="chg_enabled"> poll charger over RS485 (UART0)</label>
+      <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.35rem;">TX GPIO
+        <input type="number" id="chg_tx" min="0" max="48" step="1" style="flex: none; width: 4rem;"></label>
+      <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.35rem;">RX GPIO
+        <input type="number" id="chg_rx" min="0" max="48" step="1" style="flex: none; width: 4rem;"></label>
+      <button type="button" id="chg_swap" title="Swap TX/RX for a backwards-wired transceiver">Swap</button>
+      <button type="submit">Apply</button>
+    </form>
+    <div class="msg" id="chgmsg"></div>
+  </div>
+  <div class="card">
     <h2>Internal battery</h2>
     <dl>
       <dt>Gauge</dt><dd id="ib_state">…</dd>
@@ -174,6 +209,7 @@
       <dt>Delivered</dt><dd id="mq_stats">…</dd>
       <dt>SD log</dt><dd id="dl_sd">…</dd>
       <dt>Spool</dt><dd id="dl_spool">…</dd>
+      <dt>Charger log</dt><dd id="dl_charger">…</dd>
       <dt>Device ID</dt><dd id="dl_devid">…</dd>
       <dt>Clock</dt><dd id="time_state">…</dd>
     </dl>
@@ -630,6 +666,42 @@ async function refresh() {
         $(k).textContent = '—';
     }
 
+    const c = s.charger || {};
+    if (!c.enabled) pill($('chg_state'), 'disabled', 'warn');
+    else if (c.foreign_master) pill($('chg_state'), 'another master on bus (unplug BT-2)', 'bad');
+    else if (c.comm_ok) pill($('chg_state'), (c.model || 'online') +
+      (c.address ? ' @ 0x' + c.address.toString(16).toUpperCase() : ''), 'ok');
+    else if (c.ever_ok) pill($('chg_state'), 'not responding', 'bad');
+    else pill($('chg_state'), 'not detected', 'warn');
+    if (!chgEdited) {
+      $('chg_enabled').checked = c.enabled !== false;
+      if (c.tx_pin !== undefined) $('chg_tx').value = c.tx_pin;
+      if (c.rx_pin !== undefined) $('chg_rx').value = c.rx_pin;
+    }
+    $('chg_limit_btn').disabled = chgWriting || !c.comm_ok || !!c.foreign_master;
+    if (c.aux_v !== undefined) {
+      $('chg_stage').textContent = (c.state || '—').replace(/_/g, ' ') +
+        (c.mode ? ' · ' + c.mode.replace(/_/g, ' ') : '');
+      $('chg_out').textContent = c.aux_v.toFixed(1) + ' V · ' + c.charge_a.toFixed(2) + ' A' +
+        (c.output_w !== undefined ? ' · ' + c.output_w + ' W' : '');
+      $('chg_alt').textContent = c.alternator_v.toFixed(1) + ' V · ' +
+        c.alternator_a.toFixed(2) + ' A · ' + c.alternator_w + ' W';
+      $('chg_ign').textContent = c.ign === undefined ? '—' : (c.ign ? 'on' : 'off');
+      $('chg_temps').textContent = 'controller ' + c.controller_temp_c + '°C · battery ' +
+        c.battery_temp_c + '°C';
+      if ((c.faults || []).length) pill($('chg_faults'), c.faults.join(', ').replace(/_/g, ' '), 'bad');
+      else $('chg_faults').textContent = c.faults ? 'all clear' : '—';
+      $('chg_today').textContent = c.daily_ah + ' Ah · ' + c.daily_kwh.toFixed(3) + ' kWh · peak ' +
+        c.daily_max_w + ' W';
+      $('chg_total').textContent = c.total_ah.toLocaleString() + ' Ah · ' +
+        c.total_kwh.toFixed(1) + ' kWh · ' + c.operation_days + ' days';
+    } else {
+      for (const k of ['chg_stage','chg_out','chg_alt','chg_ign','chg_temps','chg_faults','chg_today','chg_total'])
+        $(k).textContent = '—';
+    }
+    $('chg_limit').textContent = c.current_limit_a !== undefined ? c.current_limit_a + ' A' : '—';
+    if (!chgLimitEdited && c.current_limit_a !== undefined) $('chg_limit_sel').value = String(c.current_limit_a);
+
     const ib = s.internal_battery || {};
     if (ib.comm_ok) pill($('ib_state'), 'MAX17048 online', 'ok');
     else if (ib.ever_ok) pill($('ib_state'), 'not responding', 'bad');
@@ -666,6 +738,9 @@ async function refresh() {
     const d = s.datalog || {};
     $('mq_stats').textContent = (m.published ?? 0) + ' live · ' +
       (d.spool_replayed ?? 0) + ' replayed · ' + (d.dropped ?? 0) + ' dropped';
+    $('dl_charger').textContent = (d.charger_sd_rows ?? 0) + ' rows → ' +
+      (d.charger_sd_file || '(pending)') + ' · ' + (d.charger_mqtt_rows ?? 0) + ' live · ' +
+      (d.charger_mqtt_missed ?? 0) + ' SD-only';
     $('dl_sd').textContent = d.sd_ok ? (d.sd_rows + ' rows → ' + (d.sd_file || '(pending)'))
                                      : 'no card / full';
     $('dl_spool').textContent = d.spool_pending
@@ -950,6 +1025,58 @@ $('bmsform').addEventListener('submit', async ev => {
     $('bmsmsg').textContent = r.ok ? 'saved' : 'error: ' + (await r.text());
   } catch (e) { $('bmsmsg').textContent = 'request failed'; }
   bmsEdited = false;
+});
+
+let chgEdited = false, chgLimitEdited = false, chgWriting = false;
+const chgTouch = () => { chgEdited = true; };
+$('chg_enabled').addEventListener('change', chgTouch);
+$('chg_tx').addEventListener('input', chgTouch);
+$('chg_rx').addEventListener('input', chgTouch);
+$('chg_limit_sel').addEventListener('change', () => { chgLimitEdited = true; });
+$('chg_swap').addEventListener('click', () => {
+  const tx = $('chg_tx').value;
+  $('chg_tx').value = $('chg_rx').value;
+  $('chg_rx').value = tx;
+  chgEdited = true;
+});
+$('chgform').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const tx = parseInt($('chg_tx').value, 10), rx = parseInt($('chg_rx').value, 10);
+  if (!Number.isInteger(tx) || !Number.isInteger(rx) || tx === rx) {
+    $('chgmsg').textContent = 'TX and RX must be distinct GPIO numbers';
+    return;
+  }
+  $('chgmsg').textContent = 'saving…';
+  try {
+    const r = await fetch('/api/charger', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled: $('chg_enabled').checked, tx_pin: tx, rx_pin: rx})
+    });
+    $('chgmsg').textContent = r.ok ? 'saved' : 'error: ' + (await r.text());
+  } catch (e) { $('chgmsg').textContent = 'request failed'; }
+  chgEdited = false;
+});
+$('chglimitform').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const amps = parseInt($('chg_limit_sel').value, 10);
+  if (!confirm('Set the charger\'s maximum charging current to ' + amps + ' A?')) return;
+  chgWriting = true;
+  $('chg_limit_btn').disabled = true;
+  $('chglimitmsg').textContent = 'writing and reading back…';
+  try {
+    const r = await fetch('/api/charger', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({current_limit_a: amps})
+    });
+    const text = await r.text();
+    let message = text;
+    try { message = JSON.parse(text).message || text; } catch (e) { /* plain-text error */ }
+    $('chglimitmsg').textContent = r.ok ? message : 'not applied: ' + message;
+  } catch (e) { $('chglimitmsg').textContent = 'request failed — check the readback above'; }
+  chgWriting = false;
+  chgLimitEdited = false;
 });
 
 // Populate the MQTT form once at load; live status comes via /api/status.

@@ -10,8 +10,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # bootloader reverts to the previous slot on the next reset.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
-# Console: UART0 primary, USB-Serial-JTAG secondary (IDF default) — logs
-# still show on the board's USB-C via the secondary console.
+# Console: USB-Serial-JTAG only (the board's USB-C, same port as before).
+# UART0 is the Renogy charger's RS485 bus (main/charger.h), so no console may
+# claim it. The ROM bootloader still prints on UART0's default pads 43/44,
+# which is why the charger uses other pins.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # Roomier HTTP headers for browser requests
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

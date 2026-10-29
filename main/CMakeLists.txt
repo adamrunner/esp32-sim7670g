@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "wifi.c" "app_main.c" "modem.c" "webui.c" "webui_json_stream.c"
          "led.c" "ota.c" "sdcard.c"
-         "bms.c" "board_battery.c" "datalog.c" "mqtt.c" "timesync.c"
+         "bms.c" "charger.c" "renogy_core.c" "board_battery.c" "datalog.c" "mqtt.c" "timesync.c"
          "event_journal.c" "event_journal_core.c" "ota_policy_core.c"
     INCLUDE_DIRS "."
     EMBED_FILES "www/index.html"

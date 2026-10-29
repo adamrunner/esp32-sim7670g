@@ -79,6 +79,27 @@ web UI for monitoring/configuring the cellular connection.
   Polling is a flat 10 s, charging or not, with quiet 30 s probes while no BMS
   has ever answered — the firmware runs fine with nothing wired. A sim mode (web UI toggle, NVS `bmscfg/sim`) generates a plausible
   fridge-compressor duty cycle to exercise the telemetry pipeline end-to-end.
+- **Renogy DC-DC charger** (`main/charger.c`, protocol in
+  `main/renogy_core.c`) — polls the RBC40D1U over its RJ45 RS485 port
+  (pin 2 = A, 3 = B, 4 = GND) as a Modbus RTU master, 9600 8N1, on UART0
+  through a 3.3 V auto-direction transceiver (TX=GPIO41, RX=GPIO42 by default;
+  reconfigurable and swappable from the web UI, NVS `chgcfg`). UART0 is free
+  because the console is USB-Serial-JTAG only. The address is discovered via
+  Renogy's universal `0xFF` (this truck's unit answers as `0x60`); every 10 s
+  it reads telemetry (`0x0100`×30), charging state/faults (`0x0120`×3),
+  output/mode/IGN (`0x0124`×3) and the current limit (`0xE001`). The register
+  map and capture evidence are in `~/Code/Renogy/dcc-register-map.md`.
+  **The gateway must be the only master on that bus** — unplug the BT-2 and
+  the esp32-renogy display. If unsolicited traffic appears anyway (it listens
+  3 s before its first transmission and checks between polls), it goes silent
+  and shows "another master on bus" until a full poll interval passes quietly.
+  The only writable setting is the **charging current limit** (10–60 A in 10 A
+  steps, the values the Renogy app was observed writing). Writes come from the
+  web UI only, run on the charger task, are confirmed by reading `0xE001` back,
+  and every attempt lands in the event journal. Rows go to
+  `/sdcard/charger/YYYY-MM-DD.csv` and live MQTT on
+  `charger/telemetry/<device_id>` (charger schema v1, raw register enums;
+  no spool — rows the broker misses are kept on SD only).
 - **Telemetry pipeline** (`main/datalog.c`) — every BMS reading becomes a CSV
   row byte-compatible with the `esp32-bms-monitor`/`bms-dashboard` schema
   (23 fixed columns + per-cell voltages + per-temp readings). Rows fan out

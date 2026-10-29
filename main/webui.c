@@ -18,6 +18,7 @@
 
 #include "bms.h"
 #include "board_battery.h"
+#include "charger.h"
 #include "datalog.h"
 #include "event_journal.h"
 #include "modem.h"
@@ -528,6 +529,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
         modem_status_json,
         board_battery_status_json,
         bms_status_json,
+        charger_status_json,
         mqtt_status_json,
         datalog_status_json,
         timesync_status_json,
@@ -976,6 +978,76 @@ static esp_err_t bms_post_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// {"enabled":bool,"tx_pin":int,"rx_pin":int,"current_limit_a":int} — all
+// optional. Pin/enable changes persist like /api/bms. current_limit_a writes
+// the charger's 0xE001 register and answers only after the readback
+// confirms it (or the write is known to have failed).
+static esp_err_t charger_post_handler(httpd_req_t *req)
+{
+    char body[128];
+    if (read_body(req, body, sizeof(body)) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
+    cJSON *root = cJSON_Parse(body);
+    if (!root) {
+        return send_bad_request(
+            req,
+            "expected {\"enabled\":true,\"tx_pin\":41,\"rx_pin\":42} "
+            "or {\"current_limit_a\":40}"
+        );
+    }
+
+    charger_status_t cur;
+    charger_get_status(&cur);
+    const cJSON *enabled = cJSON_GetObjectItem(root, "enabled");
+    const cJSON *tx = cJSON_GetObjectItem(root, "tx_pin");
+    const cJSON *rx = cJSON_GetObjectItem(root, "rx_pin");
+    const cJSON *limit = cJSON_GetObjectItem(root, "current_limit_a");
+    bool options = cJSON_IsBool(enabled) || cJSON_IsNumber(tx) || cJSON_IsNumber(rx);
+    bool new_enabled = cJSON_IsBool(enabled) ? cJSON_IsTrue(enabled) : cur.enabled;
+    int new_tx = cJSON_IsNumber(tx) ? tx->valueint : cur.tx_pin;
+    int new_rx = cJSON_IsNumber(rx) ? rx->valueint : cur.rx_pin;
+    bool has_limit = cJSON_IsNumber(limit);
+    int new_limit = has_limit ? limit->valueint : 0;
+    cJSON_Delete(root);
+
+    if (!options && !has_limit) {
+        return send_bad_request(req, "nothing to change");
+    }
+    if (options) {
+        if (new_tx < 0 || new_tx > 48 || new_rx < 0 || new_rx > 48 || new_tx == new_rx) {
+            return send_bad_request(
+                req, "tx_pin/rx_pin must be distinct GPIOs in 0-48"
+            );
+        }
+        esp_err_t err = charger_set_options(new_enabled, new_tx, new_rx);
+        if (err != ESP_OK) {
+            return send_internal_error(req, "NVS write failed", err);
+        }
+    }
+
+    if (has_limit) {
+        char msg[96];
+        esp_err_t err = charger_set_current_limit(new_limit, msg, sizeof(msg));
+        // httpd has no 409; a refused write (offline, BT-2 on the bus, write
+        // in flight) is a 400 whose body says why.
+        if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_STATE) {
+            return send_http_error(req, HTTPD_400_BAD_REQUEST, 400, msg, err);
+        }
+        if (err != ESP_OK) {
+            return send_internal_error(req, msg, err);
+        }
+        cJSON *resp = cJSON_CreateObject();
+        cJSON_AddBoolToObject(resp, "ok", true);
+        cJSON_AddStringToObject(resp, "message", msg);
+        return send_json(req, resp);
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
 static esp_err_t mqtt_get_handler(httpd_req_t *req)
 {
     mqtt_config_t cfg;
@@ -1345,6 +1417,7 @@ void webui_init(void)
         { .uri = "/api/ota",       .method = HTTP_GET,  .handler = ota_get_handler },
         { .uri = "/api/ota/check", .method = HTTP_POST, .handler = ota_check_post_handler },
         { .uri = "/api/bms",    .method = HTTP_POST, .handler = bms_post_handler },
+        { .uri = "/api/charger", .method = HTTP_POST, .handler = charger_post_handler },
         { .uri = "/api/mqtt",   .method = HTTP_GET,  .handler = mqtt_get_handler },
         { .uri = "/api/mqtt",   .method = HTTP_POST, .handler = mqtt_post_handler },
         { .uri = "/api/reboot", .method = HTTP_POST, .handler = reboot_post_handler },

@@ -41,6 +41,45 @@ class FieldSafetyContractTests(unittest.TestCase):
             modem_source,
         )
 
+    def test_charger_owns_uart0_without_a_console_on_it(self):
+        # UART0 is the Renogy RS485 bus. A UART console there would print
+        # logs onto the charger's Modbus line, and UART0's ROM-console pads
+        # (43/44) carry boot output, so the charger must sit elsewhere.
+        charger_header = (
+            REPOSITORY_ROOT / "main" / "charger.h"
+        ).read_text()
+        self.assertIn(
+            "#define CHARGER_UART_PORT  UART_NUM_0", charger_header
+        )
+        pins = {
+            int(value)
+            for value in re.findall(
+                r"#define CHARGER_(?:TX|RX)_PIN\s+(\d+)", charger_header
+            )
+        }
+        self.assertEqual(len(pins), 2)
+        self.assertFalse(pins & {43, 44})
+
+        sdkconfig_defaults = (
+            REPOSITORY_ROOT / "sdkconfig.defaults"
+        ).read_text()
+        defaults = _config_assignments(sdkconfig_defaults)
+        self.assertEqual(
+            defaults.get("CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG"), "y"
+        )
+        generated = REPOSITORY_ROOT / "sdkconfig"
+        if generated.exists():
+            generated_values = _config_assignments(generated.read_text())
+            self.assertEqual(
+                generated_values.get("CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG"),
+                "y",
+                "generated sdkconfig still has a UART console; run "
+                "idf.py fullclean or set it there too",
+            )
+            self.assertEqual(
+                generated_values.get("CONFIG_ESP_CONSOLE_UART_NUM"), "-1"
+            )
+
     def test_softap_dhcp_omits_router_and_dns_offers(self):
         wifi_source = (REPOSITORY_ROOT / "main" / "wifi.c").read_text()
         sdkconfig_defaults = (

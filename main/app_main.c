@@ -5,6 +5,7 @@
 
 #include "bms.h"
 #include "board_battery.h"
+#include "charger.h"
 #include "datalog.h"
 #include "event_journal.h"
 #include "led.h"
@@ -47,6 +48,7 @@ void app_main(void)
     mqtt_init();
     datalog_init();
     bms_init();
+    charger_init(); // Renogy DC-DC charger, RS485 on UART0
 
     ESP_LOGI(TAG, "up — if no home WiFi is stored/reachable, join "
                   "\"ESP32-SIM7670G\" (pass \"waveshare\") and open "

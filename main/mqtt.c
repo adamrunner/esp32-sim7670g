@@ -673,19 +673,9 @@ esp_err_t mqtt_publish_status(void)
     return publish_status_event(STATUS_REASON_OTA_VERIFIED);
 }
 
-esp_err_t mqtt_publish_telemetry(const char *payload)
+// QoS 1 publish of one telemetry payload to `topic`, blocking for its PUBACK.
+static esp_err_t publish_telemetry_to(const char *topic, const char *payload)
 {
-    if (!s_client || !s_connected) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    char topic[MQTT_TOPIC_MAX + 48];
-    char device_id[48];
-    datalog_device_id(device_id, sizeof(device_id));
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    snprintf(topic, sizeof(topic), "%s/%s", s_cfg.base_topic, device_id);
-    xSemaphoreGive(s_mutex);
-
     xSemaphoreTake(s_pub_mutex, portMAX_DELAY);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_status.last_publish_attempt_uptime_ms =
@@ -727,4 +717,32 @@ esp_err_t mqtt_publish_telemetry(const char *payload)
         );
     }
     return (bits & EV_PUBACK) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t mqtt_publish_telemetry(const char *payload)
+{
+    if (!s_client || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    char topic[MQTT_TOPIC_MAX + 48];
+    char device_id[48];
+    datalog_device_id(device_id, sizeof(device_id));
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    snprintf(topic, sizeof(topic), "%s/%s", s_cfg.base_topic, device_id);
+    xSemaphoreGive(s_mutex);
+    return publish_telemetry_to(topic, payload);
+}
+
+esp_err_t mqtt_publish_charger_telemetry(const char *payload)
+{
+    if (!s_client || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    char topic[MQTT_TOPIC_MAX + 48];
+    char device_id[48];
+    datalog_device_id(device_id, sizeof(device_id));
+    snprintf(topic, sizeof(topic), MQTT_CHARGER_TOPIC "/%s", device_id);
+    return publish_telemetry_to(topic, payload);
 }

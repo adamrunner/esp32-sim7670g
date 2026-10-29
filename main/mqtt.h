@@ -95,3 +95,9 @@ esp_err_t mqtt_publish_status(void);
 // ESP_ERR_INVALID_STATE when disabled/disconnected, ESP_ERR_TIMEOUT when the
 // ack never came. Callers treat any failure as "spool it for later".
 esp_err_t mqtt_publish_telemetry(const char *payload);
+
+// Same contract for charger CSV rows, on the fixed topic
+// "charger/telemetry/<device_id>" (not derived from base_topic, which is the
+// BMS stream's and defaults to the bms-dashboard convention).
+#define MQTT_CHARGER_TOPIC "charger/telemetry"
+esp_err_t mqtt_publish_charger_telemetry(const char *payload);

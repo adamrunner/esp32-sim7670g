@@ -17,7 +17,7 @@ directly with `node tests/webui_browser_test.js`.
 ## What each group verifies
 
 - **Firmware production-code harnesses:** `test_event_journal_core.py`,
-  `test_ota_policy_core.py`, `test_mqtt_lifecycle.py`,
+  `test_ota_policy_core.py`, `test_renogy_core.py`, `test_mqtt_lifecycle.py`,
   `test_datalog_spool.py`, and `test_webui_json_stream.py` compile and execute
   production C or narrowly extracted production functions with controlled host
   dependencies. They cover the named deterministic behavior, not ESP32 task

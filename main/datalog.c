@@ -35,16 +35,33 @@ static const char *TAG = "datalog";
 #define SPOOL_CURSOR_FILE  SPOOL_DIR "/bms.cursor"
 #define SPOOL_MAX_BYTES    (50ULL * 1024 * 1024)
 #define SPOOL_REPLAY_PER_TICK 2   // ticks are ~500 ms => ~4 msg/s ceiling
+#define CHARGER_QUEUE_DEPTH   4
+#define CHARGER_LINE_MAX      256
+#define CHARGER_SD_DIR        SDCARD_MOUNT_POINT "/charger"
+#define CHARGER_SD_BUF_SIZE   2048
 
 static QueueHandle_t s_queue;
 static SemaphoreHandle_t s_mutex;
 static datalog_status_t s_status;
 
-// SD sink state (datalog task only)
-static char s_sd_buf[SD_BUF_SIZE];
-static size_t s_sd_buf_len;
-static int64_t s_sd_buf_first_us;
-static char s_sd_file[40];
+static QueueHandle_t s_charger_queue;
+
+// One daily-rotated CSV stream on the SD card. BMS and charger rows each get
+// their own directory, header and RAM buffer; card-level state (mounted,
+// nearly full) is shared. Touched from the datalog task only, except the
+// status fields it points into, which are written under s_mutex.
+typedef struct {
+    const char *dir;
+    void (*write_header)(FILE *f);
+    char *buf;
+    size_t buf_size;
+    size_t len;
+    int64_t first_us;
+    bool dir_ready;
+    char *status_file;        // s_status field naming the current file
+    uint32_t *status_rows;    // s_status counter of rows appended
+} sd_sink_t;
+
 static bool s_sd_full;
 
 // Spool state (datalog task only)
@@ -174,20 +191,97 @@ static void write_csv_header(FILE *f)
     fputc('\n', f);
 }
 
+// Charger schema v1. Same rule as the BMS columns: append only. Enumerations
+// and fault words are raw register values so consumers decode them with the
+// register map rather than firmware-chosen strings.
+#define CHARGER_CSV_COLUMNS(X) \
+    X("device_id",            "%s",   device_id) \
+    X("timestamp",            "%lld", (long long)s->real_timestamp) \
+    X("elapsed_sec",          "%u",   (unsigned)s->elapsed_sec) \
+    X("aux_battery_v",        "%.1f", s->aux_battery_v) \
+    X("charge_current_a",     "%.2f", s->charge_current_a) \
+    X("output_w",             "%u",   (unsigned)s->output_w) \
+    X("alternator_v",         "%.1f", s->alternator_v) \
+    X("alternator_current_a", "%.2f", s->alternator_current_a) \
+    X("alternator_w",         "%u",   (unsigned)s->alternator_w) \
+    X("soc_pct",              "%.0f", s->soc_pct) \
+    X("controller_temp_c",    "%d",   s->controller_temp_c) \
+    X("battery_temp_c",       "%d",   s->battery_temp_c) \
+    X("charging_state",       "%u",   (unsigned)s->charging_state) \
+    X("monitor_mode",         "%u",   (unsigned)s->monitor_mode) \
+    X("ign",                  "%d",   s->ign ? 1 : 0) \
+    X("faults_hi",            "%u",   (unsigned)s->faults_hi) \
+    X("faults_lo",            "%u",   (unsigned)s->faults_lo) \
+    X("current_limit_a",      "%d",   s->current_limit_a) \
+    X("daily_ah",             "%u",   (unsigned)s->daily_ah) \
+    X("daily_kwh",            "%.3f", s->daily_kwh) \
+    X("total_ah",             "%lu",  (unsigned long)s->total_ah) \
+    X("total_kwh",            "%.3f", s->total_kwh)
+
+static int serialize_charger_csv(const charger_snapshot_t *s, char *out,
+                                 size_t out_len)
+{
+    char device_id[48];
+    datalog_device_id(device_id, sizeof(device_id));
+
+    // Same bounded accumulation as serialize_csv.
+    int n = 0, col = 0;
+    #define X(label, spec, val) do { \
+        if (col++ && (size_t)n < out_len) out[n] = ','; \
+        if (col > 1) n++; \
+        size_t rem = (size_t)n < out_len ? out_len - (size_t)n : 0; \
+        char *dst = (size_t)n < out_len ? out + n : NULL; \
+        n += snprintf(dst, rem, spec, val); \
+    } while (0);
+    CHARGER_CSV_COLUMNS(X)
+    #undef X
+    return n;
+}
+
+static void write_charger_csv_header(FILE *f)
+{
+    int col = 0;
+    #define X(label, spec, val) fputs(col++ ? "," label : label, f);
+    CHARGER_CSV_COLUMNS(X)
+    #undef X
+    fputc('\n', f);
+}
+
+static char s_bms_sd_buf[SD_BUF_SIZE];
+static char s_charger_sd_buf[CHARGER_SD_BUF_SIZE];
+
+static sd_sink_t s_bms_sink = {
+    .dir = SD_DIR,
+    .write_header = write_csv_header,
+    .buf = s_bms_sd_buf,
+    .buf_size = sizeof(s_bms_sd_buf),
+    .status_file = s_status.sd_file,
+    .status_rows = &s_status.sd_rows,
+};
+
+static sd_sink_t s_charger_sink = {
+    .dir = CHARGER_SD_DIR,
+    .write_header = write_charger_csv_header,
+    .buf = s_charger_sd_buf,
+    .buf_size = sizeof(s_charger_sd_buf),
+    .status_file = s_status.charger_sd_file,
+    .status_rows = &s_status.charger_sd_rows,
+};
+
 // ---------------------------------------------------------------------------
 // SD sink: RAM-buffered append, one fopen/fclose per flush so a power cut
 // can only lose the current buffer, never corrupt an open file.
 
-static void pick_sd_filename(char *out, size_t out_len)
+static void pick_sd_filename(const char *dir, char *out, size_t out_len)
 {
     if (!timesync_valid()) {
-        strlcpy(out, SD_DIR "/unsynced.csv", out_len);
+        snprintf(out, out_len, "%s/unsynced.csv", dir);
         return;
     }
     time_t now = time(NULL);
     struct tm tm;
     gmtime_r(&now, &tm);
-    snprintf(out, out_len, SD_DIR "/%04d-%02d-%02d.csv",
+    snprintf(out, out_len, "%s/%04d-%02d-%02d.csv", dir,
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
 }
 
@@ -209,9 +303,9 @@ static bool sd_check_space(void)
     return last_ok;
 }
 
-static void sd_flush(void)
+static void sd_flush(sd_sink_t *k)
 {
-    if (s_sd_buf_len == 0) {
+    if (k->len == 0) {
         return;
     }
     s_sd_full = sdcard_mounted() && !sd_check_space();
@@ -226,18 +320,17 @@ static void sd_flush(void)
             !sdcard_mounted() ? "sd_unmounted" : "sd_full",
             !sdcard_mounted() ? ENODEV : ENOSPC
         );
-        s_sd_buf_len = 0;  // nowhere to put it; MQTT/spool still has the data
+        k->len = 0;  // nowhere to put it; MQTT/spool still has the data
         return;
     }
 
-    static bool dir_ready;
-    if (!dir_ready) {
-        mkdir(SD_DIR, 0775);
-        dir_ready = true;
+    if (!k->dir_ready) {
+        mkdir(k->dir, 0775);
+        k->dir_ready = true;
     }
 
     char path[40];
-    pick_sd_filename(path, sizeof(path));
+    pick_sd_filename(k->dir, path, sizeof(path));
 
     struct stat st;
     bool fresh = stat(path, &st) != 0;
@@ -253,26 +346,25 @@ static void sd_flush(void)
             (uint64_t)esp_timer_get_time() / 1000U;
         xSemaphoreGive(s_mutex);
         note_storage_failure("sd_flush_failed", "open_failed", errno);
-        s_sd_buf_len = 0;
+        k->len = 0;
         return;
     }
     if (fresh) {
-        write_csv_header(f);
+        k->write_header(f);
     }
-    size_t written = fwrite(s_sd_buf, 1, s_sd_buf_len, f);
+    size_t written = fwrite(k->buf, 1, k->len, f);
     bool closed = fclose(f) == 0;
 
-    if (written == s_sd_buf_len && closed) {
+    if (written == k->len && closed) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        strlcpy(s_status.sd_file, path, sizeof(s_status.sd_file));
+        strlcpy(k->status_file, path, sizeof(s_status.sd_file));
         s_status.sd_flush_count++;
         s_status.last_sd_flush_uptime_ms =
             (uint64_t)esp_timer_get_time() / 1000U;
         xSemaphoreGive(s_mutex);
-        strlcpy(s_sd_file, path, sizeof(s_sd_file));
     } else {
         ESP_LOGW(TAG, "short write to %s (%u/%u)", path,
-                 (unsigned)written, (unsigned)s_sd_buf_len);
+                 (unsigned)written, (unsigned)k->len);
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_status.sd_write_failures++;
         s_status.last_sd_write_failure_uptime_ms =
@@ -280,27 +372,34 @@ static void sd_flush(void)
         xSemaphoreGive(s_mutex);
         note_storage_failure("sd_flush_failed", "short_write", EIO);
     }
-    s_sd_buf_len = 0;
+    k->len = 0;
 }
 
-static void sd_append(const char *line, int len)
+static void sd_append(sd_sink_t *k, const char *line, int len)
 {
     if (!sdcard_mounted() || s_sd_full) {
         return;
     }
-    if (s_sd_buf_len + len + 1 > sizeof(s_sd_buf)) {
-        sd_flush();
+    if (k->len + len + 1 > k->buf_size) {
+        sd_flush(k);
     }
-    if (s_sd_buf_len == 0) {
-        s_sd_buf_first_us = esp_timer_get_time();
+    if (k->len == 0) {
+        k->first_us = esp_timer_get_time();
     }
-    memcpy(s_sd_buf + s_sd_buf_len, line, len);
-    s_sd_buf_len += len;
-    s_sd_buf[s_sd_buf_len++] = '\n';
+    memcpy(k->buf + k->len, line, len);
+    k->len += len;
+    k->buf[k->len++] = '\n';
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_status.sd_rows++;
+    (*k->status_rows)++;
     xSemaphoreGive(s_mutex);
+}
+
+static void sd_flush_if_due(sd_sink_t *k)
+{
+    if (k->len && esp_timer_get_time() - k->first_us > SD_FLUSH_MS * 1000LL) {
+        sd_flush(k);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -518,7 +617,7 @@ static void handle_snapshot(const bms_snapshot_t *snap)
         return;
     }
 
-    sd_append(line, len);
+    sd_append(&s_bms_sink, line, len);
 
     if (mqtt_publish_telemetry(line) == ESP_OK) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -529,17 +628,42 @@ static void handle_snapshot(const bms_snapshot_t *snap)
     }
 }
 
+// Charger rows are live-only on MQTT: a missed publish is counted and the
+// row survives in the daily CSV, but it is never spooled (that pipeline and
+// its replay identity are BMS-specific).
+static void handle_charger_snapshot(const charger_snapshot_t *snap)
+{
+    static char line[CHARGER_LINE_MAX];
+    int len = serialize_charger_csv(snap, line, sizeof(line));
+    if (len <= 0 || len >= (int)sizeof(line)) {
+        return;
+    }
+
+    sd_append(&s_charger_sink, line, len);
+
+    bool delivered = mqtt_publish_charger_telemetry(line) == ESP_OK;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (delivered) {
+        s_status.charger_mqtt_rows++;
+    } else {
+        s_status.charger_mqtt_missed++;
+    }
+    xSemaphoreGive(s_mutex);
+}
+
 static void datalog_task(void *arg)
 {
     bms_snapshot_t snap;
+    charger_snapshot_t charger;
     while (true) {
         if (xQueueReceive(s_queue, &snap, pdMS_TO_TICKS(500))) {
             handle_snapshot(&snap);
         }
-        if (s_sd_buf_len &&
-            esp_timer_get_time() - s_sd_buf_first_us > SD_FLUSH_MS * 1000LL) {
-            sd_flush();
+        while (xQueueReceive(s_charger_queue, &charger, 0)) {
+            handle_charger_snapshot(&charger);
         }
+        sd_flush_if_due(&s_bms_sink);
+        sd_flush_if_due(&s_charger_sink);
         spool_replay_tick();
         mqtt_maintenance_tick();
     }
@@ -549,6 +673,7 @@ void datalog_init(void)
 {
     s_mutex = xSemaphoreCreateMutex();
     s_queue = xQueueCreate(QUEUE_DEPTH, sizeof(bms_snapshot_t));
+    s_charger_queue = xQueueCreate(CHARGER_QUEUE_DEPTH, sizeof(charger_snapshot_t));
     xTaskCreate(datalog_task, "datalog", 6144, NULL, 4, NULL);
 }
 
@@ -561,6 +686,19 @@ void datalog_submit(const bms_snapshot_t *snap)
     if (xQueueSend(s_queue, snap, 0) != pdTRUE) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_status.dropped++;
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+void datalog_submit_charger(const charger_snapshot_t *snap)
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_status.charger_rows++;
+    xSemaphoreGive(s_mutex);
+
+    if (xQueueSend(s_charger_queue, snap, 0) != pdTRUE) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_status.charger_dropped++;
         xSemaphoreGive(s_mutex);
     }
 }
@@ -614,4 +752,10 @@ void datalog_status_json(cJSON *root)
                             (double)d.last_spool_drain_uptime_ms);
     cJSON_AddNumberToObject(dl, "last_spool_failure_uptime_ms",
                             (double)d.last_spool_failure_uptime_ms);
+    cJSON_AddNumberToObject(dl, "charger_rows", d.charger_rows);
+    cJSON_AddNumberToObject(dl, "charger_dropped", d.charger_dropped);
+    cJSON_AddStringToObject(dl, "charger_sd_file", d.charger_sd_file);
+    cJSON_AddNumberToObject(dl, "charger_sd_rows", d.charger_sd_rows);
+    cJSON_AddNumberToObject(dl, "charger_mqtt_rows", d.charger_mqtt_rows);
+    cJSON_AddNumberToObject(dl, "charger_mqtt_missed", d.charger_mqtt_missed);
 }
