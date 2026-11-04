@@ -308,6 +308,47 @@ const tests = [
     assert.equal(staHarness.evaluate('otaSubmitActive'), false);
     assert.equal(staHarness.element('otabtn').disabled, false);
   }],
+
+  ['glance view defaults on and summarizes status with prioritized alerts', async () => {
+    const harness = new BrowserHarness();
+    assert.equal(harness.element('glance').style.display, '');
+    assert.equal(harness.element('details').style.display, 'none');
+    await harness.resolve('/api/status', {
+      modem_ok: true, sim_ready: true, reg_status: 1, pdp_active: true,
+      operator: 'T-Mobile', rat: 'LTE', rssi_dbm: -81,
+      bms: {
+        enabled: true, comm_ok: true, ever_ok: true, pack_v: 13.21, current_a: -4,
+        power_w: -52.8, soc_pct: 18, capacity_ah: 18, full_capacity_ah: 100,
+        charge_fet: true, discharge_fet: true, protection: [],
+      },
+      mqtt: {state: 'connected'},
+      datalog: {sd_ok: true, spool_pending: 0},
+      time: {valid: true},
+      gnss: {powered: true, fix: true, lat: 1, lon: 2, speed_kmh: 0, course_deg: 0, sats_used: 7},
+      internal_battery: {power_source: 'external_rail', voltage_v: 4.2},
+    });
+    assert.equal(harness.element('g_bat_big').textContent, '18%');
+    assert.match(harness.element('g_bat_sub').innerHTML, /~4\.5 h left/);
+    assert.equal(harness.element('g_bat').className, 'card tile lvl-warn');
+    assert.equal(harness.element('g_cell_big').textContent, 'Online');
+    assert.equal(harness.element('g_gps_big').textContent, 'Stopped');
+    assert.match(harness.element('g_alerts').innerHTML, /House battery low: 18%/);
+    await harness.resolve('/api/wifi');
+    await harness.resolve('/api/ota', {state: 'idle', update_available: true, available_version: '<b>'});
+    const alerts = harness.element('g_alerts').innerHTML;
+    assert.ok(alerts.indexOf('warn') < alerts.indexOf('info'), 'warnings sort before info');
+    assert.match(alerts, /&lt;b&gt;/);
+  }],
+
+  ['view toggle switches panels without browser storage', async () => {
+    const harness = new BrowserHarness();
+    await harness.element('view_details').dispatch('click');
+    assert.equal(harness.element('glance').style.display, 'none');
+    assert.equal(harness.element('details').style.display, '');
+    await harness.element('view_glance').dispatch('click');
+    assert.equal(harness.element('glance').style.display, '');
+  }],
+
 ];
 
 (async () => {

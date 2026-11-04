@@ -41,13 +41,71 @@
   #pinglog { height: 8rem; }
   .msg { font-size: 0.85rem; color: #8b98a8; margin-top: 0.5rem; min-height: 1.2em; }
   a { color: #6ea8fe; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+           gap: 0.5rem 1rem; max-width: 960px; margin: 0 0 1rem; }
+  header h1 { margin: 0; }
+  .tabs { display: flex; border: 1px solid #2a3441; border-radius: 8px; overflow: hidden; }
+  .tabs button { background: #1b222c; color: #8b98a8; border-radius: 0; padding: 0.35rem 0.9rem; }
+  .tabs button:hover { background: #232c38; }
+  .tabs button.active { background: #1f4fd8; color: #fff; }
+  .glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; max-width: 960px; }
+  .alerts { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .alerts li { border-radius: 8px; padding: 0.55rem 0.8rem; font-size: 0.95rem; }
+  .alerts li.info { background: #1a2a44; color: #6ea8fe; }
+  .tile { border-left: 4px solid #2a3441; }
+  .tile.lvl-ok   { border-left-color: #4ade80; }
+  .tile.lvl-warn { border-left-color: #fbbf24; }
+  .tile.lvl-bad  { border-left-color: #f87171; }
+  .tile .big { font-size: 2.2rem; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .tile .sub { color: #8b98a8; font-size: 0.9rem; margin-top: 0.4rem; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: #12161c; border-radius: 3px; margin-top: 0.5rem; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: #4ade80; }
+  .lvl-warn .bar div { background: #fbbf24; }
+  .lvl-bad .bar div { background: #f87171; }
+  .glance-foot { grid-column: 1 / -1; font-size: 0.85rem; color: #8b98a8; }
 </style>
 </head>
 <body>
-<h1>ESP32-S3 &middot; SIM7670G Cellular Status</h1>
+<header>
+  <h1>ESP32-S3 &middot; SIM7670G Cellular Status</h1>
+  <nav class="tabs">
+    <button type="button" id="view_glance">Glance</button>
+    <button type="button" id="view_details">Details</button>
+  </nav>
+</header>
 <div class="msg bad" id="status_error" role="alert"
      style="display:none; max-width:960px; margin:0 0 1rem; padding:0.6rem;"></div>
-<div class="cards">
+<div class="glance" id="glance">
+  <ul class="alerts" id="g_alerts"></ul>
+  <div class="card tile" id="g_bat">
+    <h2>House battery</h2>
+    <div class="big" id="g_bat_big">…</div>
+    <div class="bar"><div id="g_bat_fill"></div></div>
+    <div class="sub" id="g_bat_sub"></div>
+  </div>
+  <div class="card tile" id="g_cell">
+    <h2>Cellular</h2>
+    <div class="big" id="g_cell_big">…</div>
+    <div class="sub" id="g_cell_sub"></div>
+  </div>
+  <div class="card tile" id="g_tel">
+    <h2>Telemetry</h2>
+    <div class="big" id="g_tel_big">…</div>
+    <div class="sub" id="g_tel_sub"></div>
+  </div>
+  <div class="card tile" id="g_gps">
+    <h2>Location</h2>
+    <div class="big" id="g_gps_big">…</div>
+    <div class="sub" id="g_gps_sub"></div>
+  </div>
+  <div class="card tile" id="g_gw">
+    <h2>Gateway battery</h2>
+    <div class="big" id="g_gw_big">…</div>
+    <div class="sub" id="g_gw_sub"></div>
+  </div>
+  <div class="glance-foot" id="g_foot"></div>
+</div>
+<div class="cards" id="details">
   <div class="card">
     <h2>Connection</h2>
     <dl>
@@ -283,11 +341,214 @@ function compassDirection(degrees) {
   return points[Math.round(normalized / 22.5) % points.length];
 }
 
+// ---- Glance view: the few things worth knowing without scrolling ----
+let lastStatus = null, lastWifi = null, lastOta = null, lastStatusAt = null;
+const VIEW_STORAGE_KEY = 'sim7670g.view';
+
+const esc = t => String(t).replace(/[&<>"]/g,
+  c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+function tile(id, level, big, subHtml) {
+  $(id).className = 'card tile lvl-' + level;
+  $(id + '_big').textContent = big;
+  $(id + '_sub').innerHTML = subHtml;
+}
+
+function formatDuration(hours) {
+  if (hours < 1) return Math.max(1, Math.round(hours * 60)) + ' min';
+  if (hours < 10) return hours.toFixed(1) + ' h';
+  if (hours < 48) return Math.round(hours) + ' h';
+  return Math.round(hours / 24) + ' days';
+}
+
+function signalQuality(dbm) {
+  if (!dbm) return '';
+  return dbm >= -70 ? 'strong' : dbm >= -85 ? 'good' : dbm >= -100 ? 'fair' : 'weak';
+}
+
+function glanceBattery(b, alerts) {
+  if (b.pack_v === undefined) {
+    $('g_bat_fill').style.width = '0';
+    if (b.enabled && b.ever_ok) alerts.push(['bad', 'House battery BMS not responding']);
+    return tile('g_bat', 'warn', '—',
+      !b.enabled ? 'BMS disabled' : b.ever_ok ? 'BMS not responding' : 'BMS not detected');
+  }
+  const soc = b.soc_pct;
+  let level = soc < 10 ? 'bad' : soc < 25 ? 'warn' : 'ok';
+  const prot = b.protection || [];
+  if (prot.length) {
+    level = 'bad';
+    alerts.push(['bad', 'Battery protection: ' + prot.join(', ')]);
+  } else if (!b.discharge_fet) {
+    level = 'bad';
+    alerts.push(['bad', 'Battery discharge FET off — loads are disconnected']);
+  } else if (!b.charge_fet) {
+    if (level === 'ok') level = 'warn';
+    alerts.push(['warn', 'Battery charge FET off — charging is blocked']);
+  }
+  if (soc < 25) alerts.push([soc < 10 ? 'bad' : 'warn', 'House battery low: ' + soc.toFixed(0) + '%']);
+  if (b.sim) alerts.push(['warn', 'House battery data is simulated']);
+  else if (!b.comm_ok) {
+    if (level === 'ok') level = 'warn';
+    alerts.push(['bad', 'BMS not responding — battery values are stale']);
+  }
+
+  // Negative current is discharge (JBD convention).
+  const a = b.current_a;
+  let flow = 'idle', eta = '';
+  if (a <= -0.05) {
+    flow = 'using ' + (-a).toFixed(1) + ' A';
+    if (a <= -0.2) eta = ' · ~' + formatDuration(b.capacity_ah / -a) + ' left';
+  } else if (a >= 0.05) {
+    flow = 'charging ' + a.toFixed(1) + ' A';
+    if (a >= 0.2 && b.full_capacity_ah > b.capacity_ah)
+      eta = ' · full in ~' + formatDuration((b.full_capacity_ah - b.capacity_ah) / a);
+  }
+  $('g_bat_fill').style.width = Math.min(100, Math.max(0, soc)) + '%';
+  tile('g_bat', level, soc.toFixed(0) + '%',
+    b.pack_v.toFixed(2) + ' V · ' + flow + ' · ' + Math.abs(b.power_w).toFixed(0) + ' W' + eta);
+}
+
+function glanceCellular(s, alerts) {
+  const regOk = s.reg_status === 1 || s.reg_status === 5;
+  let level, big;
+  if (!s.modem_ok) {
+    level = 'bad'; big = 'No modem';
+    alerts.push(['bad', 'Modem not responding']);
+  } else if (!s.sim_ready) {
+    level = 'bad'; big = 'No SIM';
+    alerts.push(['bad', 'SIM not ready']);
+  } else if (s.pdp_active) {
+    level = 'ok'; big = 'Online';
+  } else if (regOk) {
+    level = 'warn'; big = 'No data';
+    alerts.push(['warn', 'Registered on network but cellular data is down']);
+  } else {
+    level = s.reg_status === 2 ? 'warn' : 'bad';
+    big = s.reg_status === 2 ? 'Searching' : 'No service';
+    alerts.push([level, 'Cellular: ' + (s.reg_text || 'not registered')]);
+  }
+  const parts = [];
+  if (s.operator) parts.push(esc(s.operator));
+  if (s.rat) parts.push(esc(s.rat));
+  if (s.rssi_dbm) parts.push(s.rssi_dbm + ' dBm (' + signalQuality(s.rssi_dbm) + ')');
+  tile('g_cell', level, big, parts.join(' · ') || '—');
+}
+
+function glanceTelemetry(s, alerts) {
+  const m = s.mqtt || {}, d = s.datalog || {}, t = s.time || {};
+  let level, big;
+  if (m.state === 'connected') { level = 'ok'; big = 'Live'; }
+  else if (m.state === 'connecting') {
+    level = 'warn'; big = 'Offline';
+    alerts.push(['warn', 'MQTT not connected' + (m.last_error ? ': ' + m.last_error : '')]);
+  } else { level = 'warn'; big = 'Disabled'; }
+  const parts = [d.spool_pending
+    ? Math.round(d.spool_pending / 1024) + ' KB queued'
+    : 'nothing queued'];
+  parts.push(d.sd_ok ? 'SD logging' : 'no SD log');
+  if (!d.sd_ok) {
+    if (level === 'ok') level = 'warn';
+    alerts.push(['warn', 'SD card missing or full — rows are not being logged locally']);
+  }
+  if (!t.valid) alerts.push(['warn', 'Clock not set — rows carry timestamp 0']);
+  tile('g_tel', level, big, parts.join(' · '));
+}
+
+function glanceGps(g) {
+  if (!g.powered) return tile('g_gps', 'warn', 'GPS off', 'GNSS is powered down');
+  if (g.lat === undefined)
+    return tile('g_gps', 'warn', 'Searching', (g.sats ?? 0) + ' satellites in view');
+  const lat = g.lat.toFixed(6), lon = g.lon.toFixed(6);
+  const map = '<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=' +
+    lat + '&mlon=' + lon + '#map=16/' + lat + '/' + lon + '">map</a>';
+  if (!g.fix) return tile('g_gps', 'warn', 'Last known', 'fix lost ' + formatAge(g.fix_age_s) + ' · ' + map);
+  const mph = g.speed_kmh * 0.621371;
+  const moving = mph >= 1;
+  tile('g_gps', 'ok', moving ? mph.toFixed(0) + ' mph' : 'Stopped',
+    (moving ? 'heading ' + compassDirection(g.course_deg) + ' · ' : '') +
+    (g.sats_used || g.sats || 0) + ' sats · ' + map);
+}
+
+function glanceGateway(ib) {
+  const v = ib.voltage_v !== undefined ? 'VBAT ' + ib.voltage_v.toFixed(2) + ' V' : '';
+  if (ib.soc_valid)
+    return tile('g_gw', ib.soc_pct < 20 ? 'warn' : 'ok', ib.soc_pct.toFixed(0) + '%', v || '—');
+  if (ib.power_source === 'external_rail') return tile('g_gw', 'ok', 'External', 'on vehicle power · ' + v);
+  if (ib.settling) return tile('g_gw', 'warn', 'Settling', 'external power removed · ' + v);
+  tile('g_gw', 'warn', '—', ib.ever_ok ? 'gauge read failed' : 'gauge not detected');
+}
+
+function renderGlance() {
+  // The glance view must never break the diagnostic view it summarizes.
+  try { renderGlanceUnsafe(); } catch (e) { console.error('glance render failed', e); }
+}
+
+function renderGlanceUnsafe() {
+  const alerts = [];
+  if (lastStatus) {
+    const s = lastStatus;
+    glanceBattery(s.bms || {}, alerts);
+    glanceCellular(s, alerts);
+    glanceTelemetry(s, alerts);
+    glanceGps(s.gnss || {});
+    glanceGateway(s.internal_battery || {});
+  }
+  if (lastOta) {
+    if (lastOta.state === 'error') alerts.push(['warn', 'Firmware update check failed (see Details)']);
+    if (lastOta.update_available)
+      alerts.push(['info', 'Firmware update available: ' + lastOta.available_version]);
+  }
+  if (lastStatus && !alerts.length) alerts.push(['ok', 'All systems normal']);
+  const rank = {bad: 0, warn: 1, info: 2, ok: 3};
+  alerts.sort((x, y) => rank[x[0]] - rank[y[0]]);
+  $('g_alerts').innerHTML = alerts.map(([lvl, text]) =>
+    '<li class="' + lvl + '">' + esc(text) + '</li>').join('');
+
+  const foot = [];
+  if (lastStatusAt) foot.push('Updated ' + lastStatusAt.toLocaleTimeString());
+  if (lastWifi) {
+    foot.push(lastWifi.connected
+      ? 'WiFi ' + esc(lastWifi.ssid) + (lastWifi.rssi_dbm ? ' (' + lastWifi.rssi_dbm + ' dBm)' : '')
+      : 'WiFi ' + esc((WIFI_STATE[lastWifi.state] || [lastWifi.state])[0]));
+  }
+  if (lastOta && lastOta.version) foot.push('firmware ' + esc(lastOta.version));
+  $('g_foot').innerHTML = foot.join(' · ');
+}
+
+function setView(view, remember) {
+  $('glance').style.display = view === 'glance' ? '' : 'none';
+  $('details').style.display = view === 'details' ? '' : 'none';
+  $('view_glance').className = view === 'glance' ? 'active' : '';
+  $('view_details').className = view === 'details' ? 'active' : '';
+  if (remember) {
+    try { localStorage.setItem(VIEW_STORAGE_KEY, view); } catch (e) { /* storage unavailable */ }
+  }
+}
+
+function initialView() {
+  // #details / #glance in the URL wins, so either view can be bookmarked.
+  try {
+    if (location.hash === '#details' || location.hash === '#glance') return location.hash.slice(1);
+  } catch (e) { /* no location */ }
+  try {
+    if (localStorage.getItem(VIEW_STORAGE_KEY) === 'details') return 'details';
+  } catch (e) { /* storage unavailable */ }
+  return 'glance';
+}
+
+$('view_glance').addEventListener('click', () => setView('glance', true));
+$('view_details').addEventListener('click', () => setView('details', true));
+setView(initialView(), false);
+
 async function refresh() {
   if (pinging || statusRefreshActive) return;
   statusRefreshActive = true;
   try {
     const s = await fetchJsonWithDeadline('/api/status');
+    lastStatus = s;
+    lastStatusAt = new Date();
+    renderGlance();
     $('status_error').style.display = 'none';
     pill($('modem_ok'), s.modem_ok ? 'responding' : 'no response', s.modem_ok ? 'ok' : 'bad');
     pill($('sim_ready'), s.sim_ready ? 'ready' : 'not ready', s.sim_ready ? 'ok' : 'bad');
@@ -437,6 +698,8 @@ async function refreshWifi() {
   wifiRefreshActive = true;
   try {
     const s = await fetchJsonWithDeadline('/api/wifi');
+    lastWifi = s;
+    renderGlance();
     apSsid = s.ap_ssid || apSsid;
     softApControlPlaneActive = s.state === 'softap';
     updateOtaButton();
@@ -470,6 +733,8 @@ async function refreshOta() {
   otaRefreshActive = true;
   try {
     const s = await fetchJsonWithDeadline('/api/ota');
+    lastOta = s;
+    renderGlance();
     otaState = s.state;
     $('fw_version').textContent = (s.version || '—') + (s.pending_verify ? ' (pending verify)' : '');
     $('fw_slot').textContent = s.slot || '—';
