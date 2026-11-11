@@ -83,7 +83,9 @@ typedef struct {
 } renogy_status_t;
 
 typedef struct {
-    uint16_t output_w;          // 0x0124 actual output power
+    uint16_t output_w;          // 0x0124 "actual output power"; reads 0 on the
+                                // truck's RBC40D1U while charging, so the UI
+                                // uses aux_battery_v * charge_current_a
     uint16_t mode;              // 0x0125, see renogy_monitor_mode_name
     bool ign;                   // 0x0126 IGN sense line connected
 } renogy_monitor_t;

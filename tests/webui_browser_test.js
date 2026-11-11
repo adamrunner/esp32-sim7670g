@@ -326,7 +326,16 @@ const tests = [
       time: {valid: true},
       gnss: {powered: true, fix: true, lat: 1, lon: 2, speed_kmh: 0, course_deg: 0, sats_used: 7},
       internal_battery: {power_source: 'external_rail', voltage_v: 4.2},
+      // Field values: 0x0124 reads 0 W while the charger is clearly charging.
+      charger: {
+        enabled: true, comm_ok: true, ever_ok: true, aux_v: 14.4, charge_a: 29.5,
+        output_w: 0, state: 'dc_input', ign: true, daily_ah: 12, faults: ['bms_overcharge'],
+      },
     });
+    assert.equal(harness.element('g_chg_big').textContent, '425 W');
+    assert.match(harness.element('g_chg_sub').innerHTML, /14\.4 V · 29\.5 A · dc input · IGN on · 12 Ah today/);
+    assert.equal(harness.element('g_chg').className, 'card tile lvl-bad');
+    assert.match(harness.element('g_alerts').innerHTML, /Charger fault: bms overcharge/);
     assert.equal(harness.element('g_bat_big').textContent, '18%');
     assert.match(harness.element('g_bat_sub').innerHTML, /~4\.5 h left/);
     assert.equal(harness.element('g_bat').className, 'card tile lvl-warn');

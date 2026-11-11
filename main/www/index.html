@@ -83,6 +83,11 @@
     <div class="bar"><div id="g_bat_fill"></div></div>
     <div class="sub" id="g_bat_sub"></div>
   </div>
+  <div class="card tile" id="g_chg">
+    <h2>DC-DC charger</h2>
+    <div class="big" id="g_chg_big">…</div>
+    <div class="sub" id="g_chg_sub"></div>
+  </div>
   <div class="card tile" id="g_cell">
     <h2>Cellular</h2>
     <div class="big" id="g_cell_big">…</div>
@@ -445,6 +450,41 @@ function glanceBattery(b, alerts) {
     b.pack_v.toFixed(2) + ' V · ' + flow + ' · ' + Math.abs(b.power_w).toFixed(0) + ' W' + eta);
 }
 
+// Register 0x0124 ("actual output power") reads 0 on the truck's RBC40D1U
+// while charging, so derive output power from the measured voltage and current.
+function chargerOutW(c) {
+  return Math.round(c.aux_v * c.charge_a);
+}
+
+function glanceCharger(c, alerts) {
+  if (!c.enabled) return tile('g_chg', 'warn', 'Disabled', 'RS485 polling is off');
+  if (c.foreign_master) {
+    alerts.push(['bad', 'Another Modbus master on the charger bus — unplug the BT-2']);
+    return tile('g_chg', 'bad', 'Bus conflict', 'another master on RS485');
+  }
+  if (c.aux_v === undefined) {
+    if (c.ever_ok) alerts.push(['bad', 'DC-DC charger not responding']);
+    return tile('g_chg', c.ever_ok ? 'bad' : 'warn', '—',
+      c.ever_ok ? 'not responding' : 'not detected');
+  }
+  let level = 'ok';
+  const faults = c.faults || [];
+  if (faults.length) {
+    level = 'bad';
+    alerts.push(['bad', 'Charger fault: ' + faults.join(', ').replace(/_/g, ' ')]);
+  }
+  if (!c.comm_ok) {
+    if (level === 'ok') level = 'warn';
+    alerts.push(['bad', 'DC-DC charger not responding — values are stale']);
+  }
+  const charging = c.charge_a >= 0.1;
+  const parts = [c.aux_v.toFixed(1) + ' V' + (charging ? ' · ' + c.charge_a.toFixed(1) + ' A' : '')];
+  if (c.state && c.state !== 'not_charging') parts.push(c.state.replace(/_/g, ' '));
+  if (c.ign !== undefined) parts.push('IGN ' + (c.ign ? 'on' : 'off'));
+  if (c.daily_ah !== undefined) parts.push(c.daily_ah + ' Ah today');
+  tile('g_chg', level, charging ? chargerOutW(c) + ' W' : 'Idle', parts.map(esc).join(' · '));
+}
+
 function glanceCellular(s, alerts) {
   const regOk = s.reg_status === 1 || s.reg_status === 5;
   let level, big;
@@ -525,6 +565,7 @@ function renderGlanceUnsafe() {
   if (lastStatus) {
     const s = lastStatus;
     glanceBattery(s.bms || {}, alerts);
+    glanceCharger(s.charger || {}, alerts);
     glanceCellular(s, alerts);
     glanceTelemetry(s, alerts);
     glanceGps(s.gnss || {});
@@ -682,8 +723,8 @@ async function refresh() {
     if (c.aux_v !== undefined) {
       $('chg_stage').textContent = (c.state || '—').replace(/_/g, ' ') +
         (c.mode ? ' · ' + c.mode.replace(/_/g, ' ') : '');
-      $('chg_out').textContent = c.aux_v.toFixed(1) + ' V · ' + c.charge_a.toFixed(2) + ' A' +
-        (c.output_w !== undefined ? ' · ' + c.output_w + ' W' : '');
+      $('chg_out').textContent = c.aux_v.toFixed(1) + ' V · ' + c.charge_a.toFixed(2) + ' A · ' +
+        chargerOutW(c) + ' W';
       $('chg_alt').textContent = c.alternator_v.toFixed(1) + ' V · ' +
         c.alternator_a.toFixed(2) + ' A · ' + c.alternator_w + ' W';
       $('chg_ign').textContent = c.ign === undefined ? '—' : (c.ign ? 'on' : 'off');
