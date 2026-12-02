@@ -145,13 +145,21 @@ class DeferredFetch {
   }
 }
 
+class FakeStorage {
+  constructor(initial = {}) { this.items = new Map(Object.entries(initial)); }
+  getItem(key) { return this.items.has(key) ? this.items.get(key) : null; }
+  setItem(key, value) { this.items.set(key, String(value)); }
+  removeItem(key) { this.items.delete(key); }
+}
+
 class BrowserHarness {
-  constructor() {
+  constructor(options = {}) {
     this.clock = new FakeClock();
     this.elements = new Map();
     this.calls = [];
     const document = {
       activeElement: null,
+      addEventListener() {},
       getElementById: id => {
         if (!this.elements.has(id)) this.elements.set(id, new FakeElement());
         return this.elements.get(id);
@@ -169,12 +177,13 @@ class BrowserHarness {
     };
     this.context = vm.createContext({
       AbortController,
-      console,
+      console: Object.create(console),
       confirm: () => true,
       document,
       fetch,
       setTimeout: this.clock.setTimeout.bind(this.clock),
       clearTimeout: this.clock.clearTimeout.bind(this.clock),
+      ...(options.localStorage ? {localStorage: options.localStorage} : {}),
     });
     vm.runInContext(shippedScript(), this.context, {filename: htmlPath});
   }
@@ -349,6 +358,72 @@ const tests = [
     assert.match(alerts, /&lt;b&gt;/);
   }],
 
+  ['stored glance layout is sanitized and new cards are appended', async () => {
+    const harness = new BrowserHarness();
+    const layout = harness.evaluate(`JSON.stringify(normalizeLayout({
+      order: ['gps', 'nope', 'gps', 'bat'], hidden: ['cell', 'cell', 'ghost']}))`);
+    assert.deepEqual(JSON.parse(layout), {
+      order: ['gps', 'bat', 'chg', 'cell', 'tel', 'gw'], hidden: ['cell']});
+    assert.equal(harness.evaluate('JSON.stringify(normalizeLayout("garbage"))'),
+      JSON.stringify({order: ['bat', 'chg', 'cell', 'tel', 'gps', 'gw'], hidden: []}));
+  }],
+
+  ['glance grid follows the stored order and hidden cards keep their alerts', async () => {
+    const storage = new FakeStorage({
+      'sim7670g.glance.layout': JSON.stringify({order: ['gps', 'bat'], hidden: ['bat']}),
+    });
+    const harness = new BrowserHarness({localStorage: storage});
+    const grid = harness.element('g_tiles').innerHTML;
+    const ids = [...grid.matchAll(/data-card="(\w+)"/g)].map(m => m[1]);
+    assert.deepEqual(ids, ['gps', 'bat', 'chg', 'cell', 'tel', 'gw']);
+    assert.match(grid, /class="card tile is-hidden" id="g_bat"/);
+    await harness.resolve('/api/status', {
+      bms: {enabled: true, comm_ok: true, ever_ok: true, pack_v: 12.6, current_a: -3, power_w: -38,
+            soc_pct: 6, capacity_ah: 9, full_capacity_ah: 150, charge_fet: true,
+            discharge_fet: true, protection: []},
+    });
+    assert.equal(harness.element('g_bat').className, 'card tile lvl-bad is-hidden');
+    assert.match(harness.element('g_alerts').innerHTML, /House battery low: 6%/);
+    assert.match(harness.element('g_foot').innerHTML, /1 card hidden/);
+
+    harness.evaluate("toggleCardHidden('bat'); toggleCardHidden('gw')");
+    assert.deepEqual(JSON.parse(storage.getItem('sim7670g.glance.layout')).hidden, ['gw']);
+    assert.equal(harness.element('g_bat').className, 'card tile lvl-bad');
+    assert.equal(harness.element('g_gw').className, 'card tile lvl-warn is-hidden');
+    harness.evaluate('resetGlanceLayout()');
+    assert.equal(storage.getItem('sim7670g.glance.layout'), null);
+    assert.equal(harness.element('g_gw').className, 'card tile lvl-warn');
+  }],
+
+  ['a failing glance card is contained', async () => {
+    const harness = new BrowserHarness();
+    harness.evaluate(`GLANCE_CARDS.splice(1, 0, {id: 'boom', title: 'Boom',
+      render: () => { throw new Error('bad card'); }}); glanceLayout = normalizeLayout(null);
+      console.error = () => {}; buildGlanceGrid();`);
+    await harness.resolve('/api/status', {bms: {enabled: false}});
+    assert.equal(harness.element('g_boom_big').textContent, '—');
+    assert.equal(harness.element('g_bat_sub').innerHTML, 'BMS disabled');
+    assert.equal(harness.evaluate('lastGlanceErrors.map(e => e[0]).join()'), 'boom');
+  }],
+
+  ['drop index follows reading order in one or several columns', async () => {
+    const harness = new BrowserHarness();
+    const index = (x, y, boxes) =>
+      harness.evaluate(`glanceDropIndex(${x}, ${y}, ${JSON.stringify(boxes)})`);
+    const column = [0, 150, 300].map(top => ({left: 0, top, width: 300, height: 140}));
+    assert.equal(index(10, 10, column), 0);
+    assert.equal(index(290, 80, column), 1, 'past the first centre, x ignored');
+    assert.equal(index(10, 400, column), 3);
+    // Two columns: [0 1] / [2 3]
+    const grid = [[0, 0], [250, 0], [0, 150], [250, 150]]
+      .map(([left, top]) => ({left, top, width: 230, height: 140}));
+    assert.equal(index(50, 70, grid), 0);
+    assert.equal(index(200, 70, grid), 1);
+    assert.equal(index(400, 70, grid), 2);
+    assert.equal(index(200, 200, grid), 3);
+    assert.equal(index(20, 145, grid), 2, 'gap between rows counts the whole row above');
+  }],
+
   ['view toggle switches panels without browser storage', async () => {
     const harness = new BrowserHarness();
     await harness.element('view_details').dispatch('click');
@@ -360,7 +435,7 @@ const tests = [
 
 ];
 
-module.exports = {BrowserHarness, drainMicrotasks};
+module.exports = {BrowserHarness, FakeStorage, drainMicrotasks};
 
 if (require.main === module) (async () => {
   let failures = 0;

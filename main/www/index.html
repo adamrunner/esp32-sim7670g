@@ -48,8 +48,9 @@
   .tabs button { background: #1b222c; color: #8b98a8; border-radius: 0; padding: 0.35rem 0.9rem; }
   .tabs button:hover { background: #232c38; }
   .tabs button.active { background: #1f4fd8; color: #fff; }
-  .glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; max-width: 960px; }
-  .alerts { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .glance { display: grid; gap: 1rem; max-width: 960px; }
+  .tiles { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+  .alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
   .alerts li { border-radius: 8px; padding: 0.55rem 0.8rem; font-size: 0.95rem; }
   .alerts li.info { background: #1a2a44; color: #6ea8fe; }
   .tile { border-left: 4px solid #2a3441; }
@@ -62,7 +63,31 @@
   .bar div { height: 100%; width: 0; background: #4ade80; }
   .lvl-warn .bar div { background: #fbbf24; }
   .lvl-bad .bar div { background: #f87171; }
-  .glance-foot { grid-column: 1 / -1; font-size: 0.85rem; color: #8b98a8; }
+  .glance-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+                 gap: 0.5rem 1rem; font-size: 0.85rem; color: #8b98a8; }
+  button.link { background: none; color: #6ea8fe; padding: 0; text-decoration: underline; }
+  button.link:hover { background: none; color: #93bbff; }
+  button.secondary { background: #2a3441; }
+  button.secondary:hover { background: #344054; }
+  /* Glance edit mode: drag handles, show/hide, and a bar pinned to the bottom. */
+  .tile-edit { display: none; align-items: center; justify-content: space-between; margin: -0.4rem -0.4rem 0.4rem 0; }
+  .editing .tile-edit { display: flex; }
+  .tile.is-hidden { display: none; }
+  .editing .tile.is-hidden { display: block; opacity: 0.45; }
+  .editing .tile { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .drag { touch-action: none; cursor: grab; font-size: 1.4rem; line-height: 1; color: #8b98a8;
+          min-width: 44px; min-height: 44px; display: flex; align-items: center; padding-left: 0.1rem; }
+  /* Displaced cards slide into place; the dragged card must track the finger
+     with no transition, or it lags and seems to leave a ghost at its slot. */
+  .editing .tile { transition: transform 160ms ease; }
+  .tile.dragging { position: relative; z-index: 5; box-shadow: 0 10px 28px #000a; cursor: grabbing;
+                   transition: none; }
+  .tile-edit button { font-size: 0.85rem; padding: 0.35rem 0.7rem; }
+  .glance-editbar { display: none; position: sticky; bottom: 0; z-index: 6; align-items: center; gap: 0.5rem;
+                    background: #1b222cf2; border: 1px solid #2a3441; border-radius: 10px; padding: 0.6rem 0.75rem;
+                    font-size: 0.85rem; color: #8b98a8; }
+  .editing .glance-editbar { display: flex; }
+  .glance-editbar span { flex: 1; }
 </style>
 </head>
 <body>
@@ -77,38 +102,14 @@
      style="display:none; max-width:960px; margin:0 0 1rem; padding:0.6rem;"></div>
 <div class="glance" id="glance">
   <ul class="alerts" id="g_alerts"></ul>
-  <div class="card tile" id="g_bat">
-    <h2>House battery</h2>
-    <div class="big" id="g_bat_big">…</div>
-    <div class="bar"><div id="g_bat_fill"></div></div>
-    <div class="sub" id="g_bat_sub"></div>
+  <div class="tiles" id="g_tiles"></div>
+  <div class="glance-foot"><span id="g_foot"></span>
+    <button type="button" class="link" id="g_edit">Customize</button></div>
+  <div class="glance-editbar">
+    <span>Drag &#x283F; to reorder. Hidden cards still raise alerts.</span>
+    <button type="button" class="secondary" id="g_reset">Reset</button>
+    <button type="button" id="g_done">Done</button>
   </div>
-  <div class="card tile" id="g_chg">
-    <h2>DC-DC charger</h2>
-    <div class="big" id="g_chg_big">…</div>
-    <div class="sub" id="g_chg_sub"></div>
-  </div>
-  <div class="card tile" id="g_cell">
-    <h2>Cellular</h2>
-    <div class="big" id="g_cell_big">…</div>
-    <div class="sub" id="g_cell_sub"></div>
-  </div>
-  <div class="card tile" id="g_tel">
-    <h2>Telemetry</h2>
-    <div class="big" id="g_tel_big">…</div>
-    <div class="sub" id="g_tel_sub"></div>
-  </div>
-  <div class="card tile" id="g_gps">
-    <h2>Location</h2>
-    <div class="big" id="g_gps_big">…</div>
-    <div class="sub" id="g_gps_sub"></div>
-  </div>
-  <div class="card tile" id="g_gw">
-    <h2>Gateway battery</h2>
-    <div class="big" id="g_gw_big">…</div>
-    <div class="sub" id="g_gw_sub"></div>
-  </div>
-  <div class="glance-foot" id="g_foot"></div>
 </div>
 <div class="cards" id="details">
   <div class="card">
@@ -389,11 +390,9 @@ const VIEW_STORAGE_KEY = 'sim7670g.view';
 const esc = t => String(t).replace(/[&<>"]/g,
   c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
-function tile(id, level, big, subHtml) {
-  $(id).className = 'card tile lvl-' + level;
-  $(id + '_big').textContent = big;
-  $(id + '_sub').innerHTML = subHtml;
-}
+// A card's render function returns a view model; paintTile() owns the DOM.
+// `sub` is HTML: card code escapes any device-supplied text with esc().
+const tile = (level, big, sub, fill) => ({level, big, sub, fill});
 
 function formatDuration(hours) {
   if (hours < 1) return Math.max(1, Math.round(hours * 60)) + ' min';
@@ -409,10 +408,9 @@ function signalQuality(dbm) {
 
 function glanceBattery(b, alerts) {
   if (b.pack_v === undefined) {
-    $('g_bat_fill').style.width = '0';
     if (b.enabled && b.ever_ok) alerts.push(['bad', 'House battery BMS not responding']);
-    return tile('g_bat', 'warn', '—',
-      !b.enabled ? 'BMS disabled' : b.ever_ok ? 'BMS not responding' : 'BMS not detected');
+    return tile('warn', '—',
+      !b.enabled ? 'BMS disabled' : b.ever_ok ? 'BMS not responding' : 'BMS not detected', 0);
   }
   const soc = b.soc_pct;
   let level = soc < 10 ? 'bad' : soc < 25 ? 'warn' : 'ok';
@@ -445,9 +443,9 @@ function glanceBattery(b, alerts) {
     if (a >= 0.2 && b.full_capacity_ah > b.capacity_ah)
       eta = ' · full in ~' + formatDuration((b.full_capacity_ah - b.capacity_ah) / a);
   }
-  $('g_bat_fill').style.width = Math.min(100, Math.max(0, soc)) + '%';
-  tile('g_bat', level, soc.toFixed(0) + '%',
-    b.pack_v.toFixed(2) + ' V · ' + flow + ' · ' + Math.abs(b.power_w).toFixed(0) + ' W' + eta);
+  return tile(level, soc.toFixed(0) + '%',
+    b.pack_v.toFixed(2) + ' V · ' + flow + ' · ' + Math.abs(b.power_w).toFixed(0) + ' W' + eta,
+    Math.min(100, Math.max(0, soc)));
 }
 
 // Register 0x0124 ("actual output power") reads 0 on the truck's RBC40D1U
@@ -457,14 +455,14 @@ function chargerOutW(c) {
 }
 
 function glanceCharger(c, alerts) {
-  if (!c.enabled) return tile('g_chg', 'warn', 'Disabled', 'RS485 polling is off');
+  if (!c.enabled) return tile('warn', 'Disabled', 'RS485 polling is off');
   if (c.foreign_master) {
     alerts.push(['bad', 'Another Modbus master on the charger bus — unplug the BT-2']);
-    return tile('g_chg', 'bad', 'Bus conflict', 'another master on RS485');
+    return tile('bad', 'Bus conflict', 'another master on RS485');
   }
   if (c.aux_v === undefined) {
     if (c.ever_ok) alerts.push(['bad', 'DC-DC charger not responding']);
-    return tile('g_chg', c.ever_ok ? 'bad' : 'warn', '—',
+    return tile(c.ever_ok ? 'bad' : 'warn', '—',
       c.ever_ok ? 'not responding' : 'not detected');
   }
   let level = 'ok';
@@ -482,7 +480,7 @@ function glanceCharger(c, alerts) {
   if (c.state && c.state !== 'not_charging') parts.push(c.state.replace(/_/g, ' '));
   if (c.ign !== undefined) parts.push('IGN ' + (c.ign ? 'on' : 'off'));
   if (c.daily_ah !== undefined) parts.push(c.daily_ah + ' Ah today');
-  tile('g_chg', level, charging ? chargerOutW(c) + ' W' : 'Idle', parts.map(esc).join(' · '));
+  return tile(level, charging ? chargerOutW(c) + ' W' : 'Idle', parts.map(esc).join(' · '));
 }
 
 function glanceCellular(s, alerts) {
@@ -508,7 +506,7 @@ function glanceCellular(s, alerts) {
   if (s.operator) parts.push(esc(s.operator));
   if (s.rat) parts.push(esc(s.rat));
   if (s.rssi_dbm) parts.push(s.rssi_dbm + ' dBm (' + signalQuality(s.rssi_dbm) + ')');
-  tile('g_cell', level, big, parts.join(' · ') || '—');
+  return tile(level, big, parts.join(' · ') || '—');
 }
 
 function glanceTelemetry(s, alerts) {
@@ -528,20 +526,20 @@ function glanceTelemetry(s, alerts) {
     alerts.push(['warn', 'SD card missing or full — rows are not being logged locally']);
   }
   if (!t.valid) alerts.push(['warn', 'Clock not set — rows carry timestamp 0']);
-  tile('g_tel', level, big, parts.join(' · '));
+  return tile(level, big, parts.join(' · '));
 }
 
 function glanceGps(g) {
-  if (!g.powered) return tile('g_gps', 'warn', 'GPS off', 'GNSS is powered down');
+  if (!g.powered) return tile('warn', 'GPS off', 'GNSS is powered down');
   if (g.lat === undefined)
-    return tile('g_gps', 'warn', 'Searching', (g.sats ?? 0) + ' satellites in view');
+    return tile('warn', 'Searching', (g.sats ?? 0) + ' satellites in view');
   const lat = g.lat.toFixed(6), lon = g.lon.toFixed(6);
   const map = '<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=' +
     lat + '&mlon=' + lon + '#map=16/' + lat + '/' + lon + '">map</a>';
-  if (!g.fix) return tile('g_gps', 'warn', 'Last known', 'fix lost ' + formatAge(g.fix_age_s) + ' · ' + map);
+  if (!g.fix) return tile('warn', 'Last known', 'fix lost ' + formatAge(g.fix_age_s) + ' · ' + map);
   const mph = g.speed_kmh * 0.621371;
   const moving = mph >= 1;
-  tile('g_gps', 'ok', moving ? mph.toFixed(0) + ' mph' : 'Stopped',
+  return tile('ok', moving ? mph.toFixed(0) + ' mph' : 'Stopped',
     (moving ? 'heading ' + compassDirection(g.course_deg) + ' · ' : '') +
     (g.sats_used || g.sats || 0) + ' sats · ' + map);
 }
@@ -549,10 +547,78 @@ function glanceGps(g) {
 function glanceGateway(ib) {
   const v = ib.voltage_v !== undefined ? 'VBAT ' + ib.voltage_v.toFixed(2) + ' V' : '';
   if (ib.soc_valid)
-    return tile('g_gw', ib.soc_pct < 20 ? 'warn' : 'ok', ib.soc_pct.toFixed(0) + '%', v || '—');
-  if (ib.power_source === 'external_rail') return tile('g_gw', 'ok', 'External', 'on vehicle power · ' + v);
-  if (ib.settling) return tile('g_gw', 'warn', 'Settling', 'external power removed · ' + v);
-  tile('g_gw', 'warn', '—', ib.ever_ok ? 'gauge read failed' : 'gauge not detected');
+    return tile(ib.soc_pct < 20 ? 'warn' : 'ok', ib.soc_pct.toFixed(0) + '%', v || '—');
+  if (ib.power_source === 'external_rail') return tile('ok', 'External', 'on vehicle power · ' + v);
+  if (ib.settling) return tile('warn', 'Settling', 'external power removed · ' + v);
+  return tile('warn', '—', ib.ever_ok ? 'gauge read failed' : 'gauge not detected');
+}
+
+// ---- Glance card registry ----
+// Adding a card: one entry here plus a render function that returns tile().
+// render(status, alerts) runs on every poll even when the card is hidden, so
+// hiding a card never hides its alerts.
+const GLANCE_CARDS = [
+  {id: 'bat',  title: 'House battery',   bar: true, render: (s, a) => glanceBattery(s.bms || {}, a)},
+  {id: 'chg',  title: 'DC-DC charger',   render: (s, a) => glanceCharger(s.charger || {}, a)},
+  {id: 'cell', title: 'Cellular',        render: (s, a) => glanceCellular(s, a)},
+  {id: 'tel',  title: 'Telemetry',       render: (s, a) => glanceTelemetry(s, a)},
+  {id: 'gps',  title: 'Location',        render: s => glanceGps(s.gnss || {})},
+  {id: 'gw',   title: 'Gateway battery', render: s => glanceGateway(s.internal_battery || {})},
+];
+const GLANCE_LAYOUT_KEY = 'sim7670g.glance.layout';
+const glanceCardIds = () => GLANCE_CARDS.map(c => c.id);
+
+// Stored layouts are untrusted: drop unknown or duplicate ids and append any
+// card the stored layout does not know about, so a new card is never lost.
+function normalizeLayout(raw) {
+  const known = glanceCardIds();
+  const pick = list => Array.isArray(list)
+    ? list.filter((id, i) => known.includes(id) && list.indexOf(id) === i) : [];
+  const order = pick(raw && raw.order);
+  for (const id of known) if (!order.includes(id)) order.push(id);
+  return {order, hidden: pick(raw && raw.hidden)};
+}
+
+function loadLayout() {
+  try { return normalizeLayout(JSON.parse(localStorage.getItem(GLANCE_LAYOUT_KEY))); }
+  catch (e) { return normalizeLayout(null); }
+}
+
+function saveLayout() {
+  try { localStorage.setItem(GLANCE_LAYOUT_KEY, JSON.stringify(glanceLayout)); }
+  catch (e) { /* storage unavailable: layout lasts until reload */ }
+}
+
+let glanceLayout = loadLayout();
+let glanceEditing = false;
+let glanceDrag = null;
+let lastGlanceErrors = [];
+
+function buildGlanceGrid() {
+  $('g_tiles').innerHTML = glanceLayout.order.map(id => {
+    const card = GLANCE_CARDS.find(c => c.id === id);
+    const hidden = glanceLayout.hidden.includes(id);
+    return '<div class="card tile' + (hidden ? ' is-hidden' : '') + '" id="g_' + id +
+      '" data-card="' + id + '">' +
+      '<div class="tile-edit"><span class="drag" aria-label="Drag to reorder">&#x283F;</span>' +
+      '<button type="button" class="secondary" data-vis="' + id + '">' + (hidden ? 'Show' : 'Hide') +
+      '</button></div>' +
+      '<h2>' + esc(card.title) + '</h2><div class="big" id="g_' + id + '_big">…</div>' +
+      (card.bar ? '<div class="bar"><div id="g_' + id + '_fill"></div></div>' : '') +
+      '<div class="sub" id="g_' + id + '_sub"></div></div>';
+  }).join('');
+  renderGlance();
+}
+
+function paintTile(card, view) {
+  const id = 'g_' + card.id;
+  const el = $(id);
+  el.className = 'card tile lvl-' + view.level +
+    (glanceLayout.hidden.includes(card.id) ? ' is-hidden' : '') +
+    (glanceDrag && glanceDrag.el === el ? ' dragging' : '');
+  $(id + '_big').textContent = view.big;
+  $(id + '_sub').innerHTML = view.sub;
+  if (card.bar) $(id + '_fill').style.width = (view.fill || 0) + '%';
 }
 
 function renderGlance() {
@@ -562,14 +628,18 @@ function renderGlance() {
 
 function renderGlanceUnsafe() {
   const alerts = [];
+  lastGlanceErrors = [];
   if (lastStatus) {
-    const s = lastStatus;
-    glanceBattery(s.bms || {}, alerts);
-    glanceCharger(s.charger || {}, alerts);
-    glanceCellular(s, alerts);
-    glanceTelemetry(s, alerts);
-    glanceGps(s.gnss || {});
-    glanceGateway(s.internal_battery || {});
+    for (const card of GLANCE_CARDS) {
+      // One broken card must not blank the others or swallow their alerts.
+      let view;
+      try { view = card.render(lastStatus, alerts); } catch (e) {
+        lastGlanceErrors.push([card.id, e]);
+        console.error('glance card ' + card.id + ' failed', e);
+        view = tile('warn', '—', 'display error');
+      }
+      paintTile(card, view);
+    }
   }
   if (lastOta) {
     if (lastOta.state === 'error') alerts.push(['warn', 'Firmware update check failed (see Details)']);
@@ -590,8 +660,165 @@ function renderGlanceUnsafe() {
       : 'WiFi ' + esc((WIFI_STATE[lastWifi.state] || [lastWifi.state])[0]));
   }
   if (lastOta && lastOta.version) foot.push('firmware ' + esc(lastOta.version));
+  const hiddenCount = glanceLayout.hidden.length;
+  if (hiddenCount) foot.push(hiddenCount + (hiddenCount === 1 ? ' card' : ' cards') + ' hidden');
   $('g_foot').innerHTML = foot.join(' · ');
 }
+
+// ---- Glance edit mode: show/hide, reset, drag to reorder ----
+function setGlanceEditing(on) {
+  finishGlanceDrag();
+  glanceEditing = on;
+  $('glance').className = on ? 'glance editing' : 'glance';
+  $('g_edit').textContent = on ? 'Done customizing' : 'Customize';
+}
+
+function toggleCardHidden(id) {
+  const hidden = glanceLayout.hidden;
+  glanceLayout.hidden = hidden.includes(id) ? hidden.filter(h => h !== id) : hidden.concat(id);
+  saveLayout();
+  buildGlanceGrid();
+}
+
+function resetGlanceLayout() {
+  if (!confirm('Restore the default card order and show every card?')) return;
+  glanceLayout = normalizeLayout(null);
+  try { localStorage.removeItem(GLANCE_LAYOUT_KEY); } catch (e) { /* storage unavailable */ }
+  buildGlanceGrid();
+}
+
+// Where a dragged card lands, given the pointer and the layout boxes of the
+// other cards in their current order: the count of cards that come before
+// the pointer in reading order. In one column only vertical position counts;
+// in several, a row above counts whole and the pointer's own row counts the
+// cards whose centre is left of it.
+function glanceDropIndex(x, y, boxes) {
+  const columns = new Set(boxes.map(b => Math.round(b.left))).size;
+  let index = 0;
+  for (const b of boxes) {
+    const before = columns <= 1
+      ? b.top + b.height / 2 < y
+      : b.top + b.height < y || (b.top <= y && b.left + b.width / 2 < x);
+    if (before) index++;
+  }
+  return index;
+}
+
+// Layout box from offsets, which ignore transforms: the drag and the slide
+// animation both use transforms, and hit-testing must not see them.
+function layoutBox(el, origin) {
+  return {left: origin.left + el.offsetLeft, top: origin.top + el.offsetTop,
+          width: el.offsetWidth, height: el.offsetHeight};
+}
+
+// Move/up/cancel are watched on window, not the handle. Reordering moves the
+// handle's tile in the DOM, and iOS Safari drops pointer capture when that
+// happens, so handle-level listeners would never see the finger lift and the
+// card would stay stuck mid-drag.
+function glanceDragStart(ev) {
+  const handle = glanceEditing && ev.target.closest && ev.target.closest('.drag');
+  if (!handle) return;
+  if (glanceDrag) finishGlanceDrag();  // a lost drag never blocks a new one
+  ev.preventDefault();
+  const el = handle.closest('.tile');
+  const box = layoutBox(el, $('g_tiles').getBoundingClientRect());
+  glanceDrag = {el, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY,
+                grabX: ev.clientX - box.left, grabY: ev.clientY - box.top, frame: 0};
+  el.className += ' dragging';
+  addEventListener('pointermove', glanceDragMove);
+  addEventListener('pointerup', glanceDragEnd);
+  addEventListener('pointercancel', glanceDragEnd);
+  // Belt and braces for iOS: no page scroll may start mid-drag, since a
+  // scroll gesture cancels the pointer.
+  addEventListener('touchmove', preventDragScroll, {passive: false});
+  glanceDrag.frame = requestAnimationFrame(glanceDragAutoscroll);
+}
+
+function preventDragScroll(ev) {
+  if (glanceDrag) ev.preventDefault();
+}
+
+function glanceDragMove(ev) {
+  if (!glanceDrag || ev.pointerId !== glanceDrag.pointerId) return;
+  glanceDrag.x = ev.clientX;
+  glanceDrag.y = ev.clientY;
+  glanceDragUpdate();
+}
+
+function glanceDragUpdate() {
+  const {el} = glanceDrag;
+  const grid = $('g_tiles');
+  const origin = grid.getBoundingClientRect();
+  const others = [...grid.children].filter(c => c !== el);
+  const before = others.map(o => layoutBox(o, origin));
+  const index = glanceDropIndex(glanceDrag.x, glanceDrag.y, before);
+  if ([...grid.children].indexOf(el) !== index) {
+    grid.insertBefore(el, others[index] || null);
+    // Slide displaced cards from their old slot to the new one: jump back to
+    // the old position with the transition off, then let the stylesheet's
+    // transition carry them home. No inline transition is left behind.
+    others.forEach((o, i) => {
+      const now = layoutBox(o, origin);
+      const dx = before[i].left - now.left, dy = before[i].top - now.top;
+      if (!dx && !dy) return;
+      o.style.transition = 'none';
+      o.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      o.getBoundingClientRect();
+      o.style.transition = '';
+      o.style.transform = '';
+    });
+  }
+  const home = layoutBox(el, origin);
+  el.style.transform = 'translate(' + (glanceDrag.x - glanceDrag.grabX - home.left) + 'px,' +
+    (glanceDrag.y - glanceDrag.grabY - home.top) + 'px)';
+}
+
+// Scroll while the pointer is held near the top or bottom edge, so a card
+// can travel further than one screen on a phone.
+function glanceDragAutoscroll() {
+  if (!glanceDrag) return;
+  const edge = 72, y = glanceDrag.y;
+  const speed = y < edge ? -(edge - y) / 3 : y > innerHeight - edge ? (y - innerHeight + edge) / 3 : 0;
+  if (speed) {
+    scrollBy(0, speed);
+    glanceDragUpdate();
+  }
+  glanceDrag.frame = requestAnimationFrame(glanceDragAutoscroll);
+}
+
+function glanceDragEnd(ev) {
+  if (glanceDrag && ev.pointerId === glanceDrag.pointerId) finishGlanceDrag();
+}
+
+// Drops the card where it is and saves the order. Safe to call at any time.
+function finishGlanceDrag() {
+  if (!glanceDrag) return;
+  const {el, frame} = glanceDrag;
+  cancelAnimationFrame(frame);
+  removeEventListener('pointermove', glanceDragMove);
+  removeEventListener('pointerup', glanceDragEnd);
+  removeEventListener('pointercancel', glanceDragEnd);
+  removeEventListener('touchmove', preventDragScroll);
+  // Drop the dragging class first so the card glides into its slot.
+  el.className = el.className.replace(/ dragging/g, '');
+  el.style.transform = '';
+  glanceDrag = null;
+  glanceLayout.order = normalizeLayout(
+    {order: [...$('g_tiles').children].map(c => c.dataset.card)}).order;
+  saveLayout();
+}
+
+$('g_edit').addEventListener('click', () => setGlanceEditing(!glanceEditing));
+$('g_done').addEventListener('click', () => setGlanceEditing(false));
+$('g_reset').addEventListener('click', resetGlanceLayout);
+$('g_tiles').addEventListener('click', ev => {
+  const button = ev.target && ev.target.closest && ev.target.closest('[data-vis]');
+  if (button) toggleCardHidden(button.dataset.vis);
+});
+$('g_tiles').addEventListener('pointerdown', glanceDragStart);
+// Switching apps or tabs mid-drag can swallow the pointerup.
+document.addEventListener('visibilitychange', finishGlanceDrag);
+buildGlanceGrid();
 
 function setView(view, remember) {
   $('glance').style.display = view === 'glance' ? '' : 'none';

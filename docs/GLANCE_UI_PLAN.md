@@ -1,7 +1,7 @@
 # Glance UI Customization Plan
 
-Status: Phase 0 (local dev loop) done: `tools/webui_dev.py`. Phases 1+ are not started, and
-Phase 1 needs a requirements discussion first.
+Status: Phases 0 (local dev loop, `tools/webui_dev.py`) and 1 (card registry,
+drag-to-reorder) done. Phases 2+ not started.
 
 ## Purpose
 
@@ -100,20 +100,22 @@ direction:
 - Unknown card ids in a stored layout are ignored. New cards that are missing
   from a stored layout are appended, so a layout never hides a new card.
 
-Open questions:
+Decisions (2026-12-01):
 
-1. Should the layout be per phone (`localStorage`) or per truck (stored on the
-   device, Phase 2), or per phone first?
-2. Interaction: drag handles (touch drag on iOS Safari has quirks), or
-   up/down buttons in an edit mode? Buttons are simpler and more reliable on
-   a phone.
-3. Hidden cards: hidden from the grid only, or should their alerts be hidden
-   too? (Recommendation: alerts always show. Hiding a card must not hide a
-   fault.)
-4. Card sizes: one size, or allow wide (two-column) cards?
-5. Which new cards are wanted (fridge, cell delta, trip energy, …)? This
-   affects the registry shape.
-6. Is the Details view in scope, or only Glance?
+1. **Per phone.** The layout lives in `localStorage` only. Revisit (Phase 2)
+   if that becomes a problem.
+2. **Drag and drop first**, to find out whether it is pleasant on a phone.
+   It is built on Pointer Events with a drag handle (`touch-action: none` on
+   the handle only, so the page still scrolls normally). iOS Safari's HTML5
+   drag-and-drop API is not used, and no native app is needed. If drag turns
+   out to be annoying, the fallback is up/down buttons in the same edit mode.
+3. **Hidden cards still raise alerts.** Every card renders every poll, and
+   hiding only removes the tile. The footer says how many cards are hidden.
+4. **One flat ordered grid**, one card size. No sections, no wide cards.
+5. **No new cards in this phase.** The registry should make adding one a
+   single entry plus a render function.
+6. **Glance only.** Details is the diagnostic view and keeps its fixed layout.
+7. **Restore defaults** from edit mode clears the stored layout.
 
 ## Phase 2: Per-truck layout (optional)
 

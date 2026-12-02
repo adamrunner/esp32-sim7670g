@@ -25,6 +25,8 @@ async function renderScenario(payloads) {
   // renderGlance() swallows exceptions so a Glance bug cannot break the
   // Details view; call the unguarded version so a throw fails the test.
   harness.evaluate('renderGlanceUnsafe()');
+  assert.equal(harness.evaluate('lastGlanceErrors.map(e => e[0] + ": " + e[1].stack).join("\\n")'), '',
+    'a glance card threw');
 
   const banner = harness.element('status_error');
   assert.notEqual(banner.style.display, 'block',
