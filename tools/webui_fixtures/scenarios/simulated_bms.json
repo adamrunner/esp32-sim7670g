@@ -1,0 +1,10 @@
+{
+  "description": "BMS simulation mode enabled from the Details view",
+  "patch": {
+    "status": {
+      "bms": {
+        "sim": true
+      }
+    }
+  }
+}

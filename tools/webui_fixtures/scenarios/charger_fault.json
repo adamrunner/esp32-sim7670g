@@ -1,0 +1,16 @@
+{
+  "description": "DC-DC charger reports faults",
+  "patch": {
+    "status": {
+      "charger": {
+        "faults": [
+          "alternator_overvoltage",
+          "controller_overheat_1"
+        ],
+        "faults_hi": 256,
+        "faults_lo": 32,
+        "controller_temp_c": 86
+      }
+    }
+  }
+}

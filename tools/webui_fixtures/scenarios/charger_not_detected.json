@@ -1,0 +1,42 @@
+{
+  "description": "Charger has never answered on RS485",
+  "patch": {
+    "status": {
+      "charger": {
+        "comm_ok": false,
+        "ever_ok": false,
+        "address": null,
+        "model": null,
+        "age_s": null,
+        "aux_v": null,
+        "charge_a": null,
+        "soc_pct": null,
+        "controller_temp_c": null,
+        "battery_temp_c": null,
+        "alternator_v": null,
+        "alternator_a": null,
+        "alternator_w": null,
+        "daily_min_v": null,
+        "daily_max_v": null,
+        "daily_max_a": null,
+        "daily_max_w": null,
+        "daily_ah": null,
+        "daily_kwh": null,
+        "operation_days": null,
+        "overdischarge_count": null,
+        "full_charge_count": null,
+        "total_ah": null,
+        "total_kwh": null,
+        "state": null,
+        "state_raw": null,
+        "faults_hi": null,
+        "faults_lo": null,
+        "faults": null,
+        "output_w": null,
+        "mode": null,
+        "ign": null,
+        "current_limit_a": null
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "GNSS powered, never had a fix since boot",
+  "patch": {
+    "status": {
+      "gnss": {
+        "fix": false,
+        "sats": 3,
+        "sats_used": 0,
+        "hdop": 0,
+        "lat": null,
+        "lon": null,
+        "alt_m": null,
+        "speed_kmh": null,
+        "course_deg": null,
+        "utc": null,
+        "fix_age_s": null
+      }
+    }
+  }
+}

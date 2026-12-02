@@ -1,0 +1,26 @@
+{
+  "description": "BMS has never answered since boot (wiring or pins wrong)",
+  "patch": {
+    "status": {
+      "bms": {
+        "comm_ok": false,
+        "ever_ok": false,
+        "fails": 63,
+        "pack_v": null,
+        "current_a": null,
+        "soc_pct": null,
+        "power_w": null,
+        "capacity_ah": null,
+        "full_capacity_ah": null,
+        "energy_wh": null,
+        "cells": null,
+        "temps": null,
+        "charge_fet": null,
+        "discharge_fet": null,
+        "balancing": null,
+        "protection": null,
+        "age_s": null
+      }
+    }
+  }
+}

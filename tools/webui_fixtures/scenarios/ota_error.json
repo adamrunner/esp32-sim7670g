@@ -1,0 +1,24 @@
+{
+  "description": "Last firmware check failed",
+  "patch": {
+    "ota": {
+      "state": "error",
+      "error": "manifest fetch failed",
+      "last_check_ok": false,
+      "last_check_age_s": 240,
+      "next_check_in_s": 600,
+      "failure": {
+        "stage": "manifest",
+        "esp_err": 28674,
+        "esp_err_name": "ESP_ERR_HTTP_CONNECT",
+        "tls_err": 32774,
+        "tls_err_name": "ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT",
+        "tls_flags": 0,
+        "mbedtls_err": 0,
+        "sock_errno": 113,
+        "free_heap": 54000,
+        "largest_free_block": 24576
+      }
+    }
+  }
+}

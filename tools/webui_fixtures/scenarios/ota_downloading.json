@@ -1,0 +1,13 @@
+{
+  "description": "Firmware update downloading",
+  "patch": {
+    "ota": {
+      "state": "downloading",
+      "update_available": true,
+      "available_version": "abc1234",
+      "progress_pct": 42,
+      "bytes_read": 612000,
+      "image_size": 1427472
+    }
+  }
+}

@@ -27,6 +27,14 @@ directly with `node tests/webui_browser_test.js`.
   minimal DOM. It verifies polling startup and sequencing, timeout and rejection
   recovery, non-overlap, scheduling cadence, and the SoftAP manual-OTA guard.
   It is not a browser rendering, RF, DHCP, or socket-capacity test.
+- **WebUI dev server and fixtures:** `test_webui_dev.py` exercises
+  `tools/webui_dev.py` (merge-patch scenarios, endpoint serving, the dev
+  toolbar injection). It renders the shipped script against every fixture
+  scenario through `webui_scenarios_test.js`, which reuses the browser
+  harness. It also checks both ways that fixture keys match the keys the
+  firmware's `*_status_json`, OTA and WiFi JSON builders emit. A new firmware
+  field fails this test until a fixture shows it. The key check reads the C
+  source; it does not run firmware.
 - **Tooling behavior:** `test_event_report.py` exercises the host event-report
   tool with synthetic, redacted records. It does not exercise firmware.
 - **Static configuration and source guardrails:**

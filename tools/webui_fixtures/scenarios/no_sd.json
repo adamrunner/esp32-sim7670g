@@ -1,0 +1,22 @@
+{
+  "description": "No SD card: no local log, no spool, clock not yet set",
+  "patch": {
+    "status": {
+      "datalog": {
+        "sd_ok": false,
+        "sd_file": "",
+        "sd_rows": 0,
+        "charger_sd_file": "",
+        "charger_sd_rows": 0
+      },
+      "event_journal": {
+        "sd_mounted": false
+      },
+      "time": {
+        "valid": false,
+        "source": "none",
+        "epoch": null
+      }
+    }
+  }
+}

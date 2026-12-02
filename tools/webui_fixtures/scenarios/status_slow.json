@@ -1,0 +1,8 @@
+{
+  "description": "Status takes 3 s, past the UI's 2.5 s deadline",
+  "http": {
+    "/api/status": {
+      "delay_ms": 3000
+    }
+  }
+}

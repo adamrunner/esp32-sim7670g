@@ -1,0 +1,33 @@
+{
+  "description": "Truck running: DC-DC charger in boost, battery charging, moving at highway speed",
+  "patch": {
+    "status": {
+      "bms": {
+        "current_a": 28.6,
+        "power_w": 393.5,
+        "pack_v": 13.76,
+        "soc_pct": 64,
+        "capacity_ah": 96.0
+      },
+      "charger": {
+        "aux_v": 13.8,
+        "charge_a": 28.9,
+        "alternator_v": 14.1,
+        "alternator_a": 30.2,
+        "alternator_w": 426,
+        "state": "boost",
+        "state_raw": 4,
+        "mode": "starter_to_aux",
+        "ign": true,
+        "output_w": 0,
+        "controller_temp_c": 38
+      },
+      "gnss": {
+        "speed_kmh": 104.6,
+        "course_deg": 287.0,
+        "sats_used": 14
+      },
+      "rssi_dbm": -91
+    }
+  }
+}

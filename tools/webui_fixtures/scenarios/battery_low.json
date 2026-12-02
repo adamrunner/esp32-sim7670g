@@ -1,0 +1,20 @@
+{
+  "description": "House battery at 8% and discharging",
+  "patch": {
+    "status": {
+      "bms": {
+        "soc_pct": 8,
+        "capacity_ah": 12.0,
+        "pack_v": 12.62,
+        "current_a": -3.9,
+        "power_w": -49.2,
+        "cells": [
+          3.152,
+          3.161,
+          3.149,
+          3.158
+        ]
+      }
+    }
+  }
+}

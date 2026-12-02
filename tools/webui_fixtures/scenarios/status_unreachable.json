@@ -1,0 +1,9 @@
+{
+  "description": "Status endpoint failing (HTTP 503) while WiFi/OTA still answer",
+  "http": {
+    "/api/status": {
+      "status": 503,
+      "body": "busy"
+    }
+  }
+}

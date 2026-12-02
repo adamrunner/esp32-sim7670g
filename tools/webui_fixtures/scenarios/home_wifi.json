@@ -1,0 +1,13 @@
+{
+  "description": "Parked at home: on WiFi STA instead of the SoftAP",
+  "patch": {
+    "wifi": {
+      "state": "connected",
+      "sta_configured": true,
+      "connected": true,
+      "ssid": "home-network",
+      "ip": "192.168.0.50",
+      "rssi_dbm": -64
+    }
+  }
+}

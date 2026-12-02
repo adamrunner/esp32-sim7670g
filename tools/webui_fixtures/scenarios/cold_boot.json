@@ -1,0 +1,61 @@
+{
+  "description": "Seconds after power-on: nothing detected yet",
+  "patch": {
+    "status": {
+      "reg_status": 2,
+      "reg_text": "searching",
+      "pdp_active": false,
+      "ppp_up": false,
+      "rssi_dbm": 0,
+      "operator": "",
+      "rat": "",
+      "band": "",
+      "ip": "",
+      "bms": {
+        "comm_ok": false,
+        "ever_ok": false,
+        "polls": 1,
+        "fails": 1,
+        "pack_v": null,
+        "current_a": null,
+        "soc_pct": null,
+        "power_w": null,
+        "capacity_ah": null,
+        "full_capacity_ah": null,
+        "energy_wh": null,
+        "cells": null,
+        "temps": null,
+        "charge_fet": null,
+        "discharge_fet": null,
+        "balancing": null,
+        "protection": null,
+        "age_s": null
+      },
+      "gnss": {
+        "fix": false,
+        "sats": 0,
+        "sats_used": 0,
+        "hdop": 0,
+        "lat": null,
+        "lon": null,
+        "alt_m": null,
+        "speed_kmh": null,
+        "course_deg": null,
+        "utc": null,
+        "fix_age_s": null
+      },
+      "mqtt": {
+        "state": "connecting"
+      },
+      "time": {
+        "valid": false,
+        "source": "none",
+        "epoch": null
+      }
+    },
+    "ota": {
+      "version": "dev",
+      "last_check_ok": false
+    }
+  }
+}

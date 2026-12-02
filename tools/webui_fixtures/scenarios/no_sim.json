@@ -1,0 +1,18 @@
+{
+  "description": "SIM not detected",
+  "patch": {
+    "status": {
+      "sim_ready": false,
+      "reg_status": 0,
+      "reg_text": "not registered",
+      "pdp_active": false,
+      "ppp_up": false,
+      "operator": "",
+      "rat": "",
+      "iccid": "",
+      "mqtt": {
+        "state": "connecting"
+      }
+    }
+  }
+}

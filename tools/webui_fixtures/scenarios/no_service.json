@@ -1,0 +1,23 @@
+{
+  "description": "Modem up but not registered on any network",
+  "patch": {
+    "status": {
+      "reg_status": 0,
+      "reg_text": "not registered",
+      "pdp_active": false,
+      "ppp_up": false,
+      "rssi_dbm": 0,
+      "operator": "",
+      "rat": "",
+      "band": "",
+      "ip": "",
+      "mqtt": {
+        "state": "connecting",
+        "last_error": "transport: connect timeout"
+      },
+      "datalog": {
+        "spool_pending": 48213
+      }
+    }
+  }
+}

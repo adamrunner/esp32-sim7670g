@@ -1,0 +1,11 @@
+{
+  "description": "BMS answered earlier but has stopped responding; values are stale",
+  "patch": {
+    "status": {
+      "bms": {
+        "comm_ok": false,
+        "age_s": 340
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "description": "Cellular data up but the broker is unreachable; rows are spooling to SD",
+  "patch": {
+    "status": {
+      "mqtt": {
+        "state": "connecting",
+        "last_error": "tls: handshake failed (-0x7780)"
+      },
+      "datalog": {
+        "spool_pending": 734003
+      }
+    }
+  }
+}

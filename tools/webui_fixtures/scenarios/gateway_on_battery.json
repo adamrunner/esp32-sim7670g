@@ -1,0 +1,17 @@
+{
+  "description": "Vehicle power removed: the gateway runs on its own cell",
+  "patch": {
+    "status": {
+      "internal_battery": {
+        "soc_valid": true,
+        "soc_in_range": true,
+        "validity": "valid",
+        "power_source": "battery_or_solar",
+        "external_power_inferred": false,
+        "voltage_v": 3.71,
+        "soc_pct": 16,
+        "raw_soc_pct": 16.2
+      }
+    }
+  }
+}

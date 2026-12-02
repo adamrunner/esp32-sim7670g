@@ -1,0 +1,12 @@
+{
+  "description": "GNSS fix lost; last known position shown",
+  "patch": {
+    "status": {
+      "gnss": {
+        "fix": false,
+        "sats_used": 0,
+        "fix_age_s": 1260
+      }
+    }
+  }
+}

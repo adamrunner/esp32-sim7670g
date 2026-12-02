@@ -1,0 +1,10 @@
+{
+  "description": "Another Modbus master (the BT-2 dongle) is on the charger bus",
+  "patch": {
+    "status": {
+      "charger": {
+        "foreign_master": true
+      }
+    }
+  }
+}

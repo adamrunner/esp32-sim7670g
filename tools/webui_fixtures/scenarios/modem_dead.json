@@ -1,0 +1,19 @@
+{
+  "description": "Modem not answering AT commands",
+  "patch": {
+    "status": {
+      "modem_ok": false,
+      "sim_ready": false,
+      "reg_status": 0,
+      "reg_text": "unknown",
+      "pdp_active": false,
+      "ppp_up": false,
+      "rssi_dbm": 0,
+      "operator": "",
+      "rat": "",
+      "mqtt": {
+        "state": "connecting"
+      }
+    }
+  }
+}

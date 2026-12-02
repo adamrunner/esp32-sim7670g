@@ -360,7 +360,9 @@ const tests = [
 
 ];
 
-(async () => {
+module.exports = {BrowserHarness, drainMicrotasks};
+
+if (require.main === module) (async () => {
   let failures = 0;
   for (const [name, test] of tests) {
     try {

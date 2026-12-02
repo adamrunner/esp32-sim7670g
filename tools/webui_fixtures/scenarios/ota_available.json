@@ -1,0 +1,9 @@
+{
+  "description": "Firmware update available",
+  "patch": {
+    "ota": {
+      "update_available": true,
+      "available_version": "abc1234"
+    }
+  }
+}
