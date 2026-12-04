@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "cJSON.h"
+#include "esp_err.h"
 
 
 #define EVENT_JOURNAL_RING_CAPACITY 48
@@ -69,6 +70,34 @@ bool event_journal_visit_events_json(
     event_journal_json_visitor_t visitor,
     void *context
 );
+
+typedef struct {
+    uint32_t uploaded;          // journal lines acknowledged by the broker
+    uint32_t batches;           // acknowledged MQTT messages
+    uint32_t publish_failures;  // batches not acknowledged (retried later)
+    uint32_t read_failures;
+    uint32_t cursor_failures;   // cursor file could not be written
+    uint32_t cursor_resets;     // saved cursor was stale; restarted at oldest
+    uint32_t lost_generations;  // a file rotated away before it was uploaded
+    uint32_t skipped_lines;     // lines too long to send
+    bool caught_up;             // last read found nothing new
+    uint32_t cursor_file;
+    uint32_t cursor_offset;
+    uint64_t last_upload_uptime_ms;
+} event_journal_upload_status_t;
+
+// Publishes one batch of newline-delimited schema-v1 events and returns
+// ESP_OK only once the broker has acknowledged it.
+typedef esp_err_t (*event_journal_publish_fn)(const char *payload);
+
+// Upload the SD journal, oldest unsent line first, one batch per call. Call
+// from a single task (the datalog task) while MQTT is connected. The cursor
+// is kept in <events>/upload.cursor and advances only after `publish`
+// succeeds, so an outage or reboot resumes where it stopped; events from
+// before this feature existed are uploaded too. File I/O never overlaps the
+// publish, so the SD writer is not held up by a slow broker.
+void event_journal_upload_tick(event_journal_publish_fn publish);
+void event_journal_get_upload_status(event_journal_upload_status_t *out);
 
 // Boot-scoped identity shared by journal and MQTT payloads. It is available
 // after event_journal_init() even when journal resource allocation failed.

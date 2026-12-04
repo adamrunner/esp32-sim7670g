@@ -665,6 +665,9 @@ static void datalog_task(void *arg)
         sd_flush_if_due(&s_bms_sink);
         sd_flush_if_due(&s_charger_sink);
         spool_replay_tick();
+        if (mqtt_connected()) {
+            event_journal_upload_tick(mqtt_publish_events);
+        }
         mqtt_maintenance_tick();
     }
 }

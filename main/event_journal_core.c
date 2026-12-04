@@ -252,6 +252,24 @@ int event_core_append(
     unsigned file_count
 )
 {
+    return event_core_append_ex(
+        directory, json, json_len, critical, max_file_bytes, file_count, NULL
+    );
+}
+
+int event_core_append_ex(
+    const char *directory,
+    const char *json,
+    size_t json_len,
+    bool critical,
+    size_t max_file_bytes,
+    unsigned file_count,
+    bool *rotated
+)
+{
+    if (rotated) {
+        *rotated = false;
+    }
     if (!directory || !json || json_len == 0 || max_file_bytes == 0 ||
         file_count < 2) {
         errno = EINVAL;
@@ -266,7 +284,12 @@ int event_core_append(
     struct stat info;
     if (stat(active_path, &info) == 0 &&
         (size_t)info.st_size + json_len + 1 > max_file_bytes) {
-        if (rotate_files(directory, file_count) != 0) {
+        int rotate_result = rotate_files(directory, file_count);
+        if (rotated) {
+            // Even a partial rotation may have moved files under a cursor.
+            *rotated = true;
+        }
+        if (rotate_result != 0) {
             return -1;
         }
     }
@@ -285,4 +308,217 @@ int event_core_append(
         ok = false;
     }
     return ok ? 0 : -1;
+}
+
+
+// --- Upload cursor --------------------------------------------------------
+
+static long file_size(const char *path)
+{
+    struct stat info;
+    if (stat(path, &info) != 0) {
+        return -1;
+    }
+    return (long)info.st_size;
+}
+
+void event_core_cursor_oldest(
+    const char *directory,
+    unsigned file_count,
+    event_core_cursor_t *cursor
+)
+{
+    char path[192];
+    cursor->file = 0;
+    cursor->offset = 0;
+    for (unsigned generation = file_count; generation-- > 1;) {
+        journal_path(path, sizeof(path), directory, generation);
+        if (file_size(path) >= 0) {
+            cursor->file = generation;
+            return;
+        }
+    }
+}
+
+bool event_core_cursor_valid(
+    const char *directory,
+    unsigned file_count,
+    const event_core_cursor_t *cursor
+)
+{
+    if (!cursor || cursor->file >= file_count || cursor->offset < 0) {
+        return false;
+    }
+    char path[192];
+    journal_path(path, sizeof(path), directory, cursor->file);
+    long size = file_size(path);
+    if (size < 0) {
+        // A missing active file is fine before the first event is written.
+        return cursor->file == 0 && cursor->offset == 0;
+    }
+    if (cursor->offset > size) {
+        return false;
+    }
+    if (cursor->offset == 0) {
+        return true;
+    }
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        return false;
+    }
+    bool ok = fseek(file, cursor->offset - 1, SEEK_SET) == 0 &&
+              fgetc(file) == '\n';
+    fclose(file);
+    return ok;
+}
+
+bool event_core_cursor_rotated(event_core_cursor_t *cursor, unsigned file_count)
+{
+    if (cursor->file + 1 < file_count) {
+        cursor->file++;
+        return false;
+    }
+    // The generation under the cursor was deleted; the oldest survivor is the
+    // one that was just behind it.
+    cursor->file = file_count - 1;
+    cursor->offset = 0;
+    return true;
+}
+
+int event_core_read_batch(
+    const char *directory,
+    unsigned file_count,
+    const event_core_cursor_t *cursor,
+    char *output,
+    size_t output_len,
+    size_t soft_limit,
+    event_core_cursor_t *next,
+    unsigned *skipped
+)
+{
+    if (!directory || !cursor || !output || output_len < 2 || !next ||
+        file_count == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    *next = *cursor;
+    if (next->file >= file_count) {
+        next->file = file_count - 1;
+        next->offset = 0;
+    }
+    output[0] = '\0';
+    size_t used = 0;
+    int lines = 0;
+
+    while (true) {
+        char path[192];
+        journal_path(path, sizeof(path), directory, next->file);
+        FILE *file = fopen(path, "r");
+        if (!file) {
+            if (errno != ENOENT) {
+                return lines ? lines : -1;
+            }
+            if (next->file == 0) {
+                return lines;
+            }
+            next->file--;
+            next->offset = 0;
+            continue;
+        }
+        if (fseek(file, next->offset, SEEK_SET) != 0) {
+            fclose(file);
+            return lines ? lines : -1;
+        }
+
+        bool batch_full = false;
+        while (true) {
+            size_t space = output_len - used;
+            if (!fgets(output + used, (int)space, file)) {
+                output[used] = '\0';
+                break;  // end of this generation
+            }
+            size_t len = strlen(output + used);
+            bool complete = len > 0 && output[used + len - 1] == '\n';
+            if (!complete) {
+                if (feof(file)) {
+                    // Incomplete tail still being written: stop before it.
+                    output[used] = '\0';
+                    break;
+                }
+                if (lines > 0) {
+                    // Might fit an empty buffer next time; send what we have.
+                    output[used] = '\0';
+                    batch_full = true;
+                    break;
+                }
+                // Longer than the whole buffer: skip to the next newline.
+                int ch;
+                long extra = (long)len;
+                while ((ch = fgetc(file)) != EOF && ch != '\n') {
+                    extra++;
+                }
+                if (ch == EOF) {
+                    output[used] = '\0';
+                    break;  // the long line is not finished yet
+                }
+                next->offset += extra + 1;
+                if (skipped) {
+                    (*skipped)++;
+                }
+                output[used] = '\0';
+                continue;
+            }
+            if (len == 1) {
+                next->offset += 1;  // blank line
+                output[used] = '\0';
+                continue;
+            }
+            if (lines > 0 && used + len > soft_limit) {
+                output[used] = '\0';
+                batch_full = true;
+                break;
+            }
+            used += len;
+            next->offset += (long)len;
+            lines++;
+        }
+        fclose(file);
+
+        if (batch_full || next->file == 0) {
+            return lines;
+        }
+        // Finished an archive generation; continue with the next newer one.
+        next->file--;
+        next->offset = 0;
+    }
+}
+
+bool event_core_cursor_save(const char *path, const event_core_cursor_t *cursor)
+{
+    FILE *file = fopen(path, "w");
+    if (!file) {
+        return false;
+    }
+    bool ok = fprintf(file, "%u %ld\n", cursor->file, cursor->offset) > 0;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+bool event_core_cursor_load(const char *path, event_core_cursor_t *cursor)
+{
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        return false;
+    }
+    unsigned generation;
+    long offset;
+    bool ok = fscanf(file, "%u %ld", &generation, &offset) == 2 && offset >= 0;
+    fclose(file);
+    if (ok) {
+        cursor->file = generation;
+        cursor->offset = offset;
+    }
+    return ok;
 }

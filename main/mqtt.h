@@ -101,3 +101,8 @@ esp_err_t mqtt_publish_telemetry(const char *payload);
 // BMS stream's and defaults to the bms-dashboard convention).
 #define MQTT_CHARGER_TOPIC "charger/telemetry"
 esp_err_t mqtt_publish_charger_telemetry(const char *payload);
+
+// Diagnostic event journal batches (newline-delimited schema-v1 JSON) on
+// "bms/events/<device_id>". Same blocking QoS 1 contract as telemetry.
+#define MQTT_EVENTS_TOPIC "bms/events"
+esp_err_t mqtt_publish_events(const char *payload);

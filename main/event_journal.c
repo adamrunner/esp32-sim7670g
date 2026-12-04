@@ -27,6 +27,11 @@ static const char *TAG = "events";
 #define EVENT_RATE_SLOTS 24
 #define EVENT_DIRECTORY SDCARD_MOUNT_POINT "/events"
 #define EVENT_DETAILS_MAX 192
+#define EVENT_UPLOAD_CURSOR_FILE EVENT_DIRECTORY "/upload.cursor"
+// Aim to keep each MQTT message inside esp-mqtt's default 1 KiB buffer; a
+// single longer line is still sent on its own.
+#define EVENT_UPLOAD_SOFT_BYTES 900
+#define EVENT_UPLOAD_RETRY_MS 30000
 
 typedef struct {
     uint32_t sequence;
@@ -50,6 +55,16 @@ typedef struct {
 } event_rate_slot_t;
 
 static SemaphoreHandle_t s_mutex;
+// Serializes journal file access between the SD writer (append/rotate) and
+// the uploader (read/cursor). Never held across an MQTT publish.
+static SemaphoreHandle_t s_file_mutex;
+static event_core_cursor_t s_upload_cursor;
+static bool s_upload_cursor_loaded;
+static uint32_t s_rotation_generation;
+static uint64_t s_upload_retry_after_ms;
+static uint32_t s_upload_seen_written;  // journal_written at last caught-up read
+static event_journal_upload_status_t s_upload;
+static char s_upload_batch[1100];
 static QueueHandle_t s_queue;
 static event_record_t s_ring[EVENT_JOURNAL_RING_CAPACITY];
 static event_record_t s_api_snapshot[EVENT_JOURNAL_RING_CAPACITY];
@@ -148,6 +163,25 @@ static cJSON *record_json(const event_record_t *record)
     return root;
 }
 
+// Called with s_file_mutex held after the SD writer rotated the files.
+static void note_rotation_locked(void)
+{
+    s_rotation_generation++;
+    if (!s_upload_cursor_loaded) {
+        return;  // the uploader validates the saved cursor when it loads it
+    }
+    if (event_core_cursor_rotated(&s_upload_cursor, EVENT_JOURNAL_FILE_COUNT)) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_upload.lost_generations++;
+        xSemaphoreGive(s_mutex);
+    }
+    if (!event_core_cursor_save(EVENT_UPLOAD_CURSOR_FILE, &s_upload_cursor)) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_upload.cursor_failures++;
+        xSemaphoreGive(s_mutex);
+    }
+}
+
 static void journal_task(void *argument)
 {
     event_record_t record;
@@ -173,15 +207,22 @@ static void journal_task(void *argument)
         int result = -1;
         int saved_errno = ENODEV;
         if (sdcard_mounted()) {
-            result = event_core_append(
+            bool rotated = false;
+            xSemaphoreTake(s_file_mutex, portMAX_DELAY);
+            result = event_core_append_ex(
                 EVENT_DIRECTORY,
                 s_journal_json,
                 strlen(s_journal_json),
                 record.critical,
                 EVENT_JOURNAL_FILE_BYTES,
-                EVENT_JOURNAL_FILE_COUNT
+                EVENT_JOURNAL_FILE_COUNT,
+                &rotated
             );
             saved_errno = result == 0 ? 0 : errno;
+            if (rotated) {
+                note_rotation_locked();
+            }
+            xSemaphoreGive(s_file_mutex);
         }
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         if (result == 0) {
@@ -343,6 +384,157 @@ void event_journal_status_json(cJSON *root)
     cJSON_AddNumberToObject(journal, "last_errno", status.last_errno);
     cJSON_AddNumberToObject(journal, "last_write_uptime_ms",
                             status.last_write_uptime_ms);
+
+    event_journal_upload_status_t upload;
+    event_journal_get_upload_status(&upload);
+    cJSON *up = cJSON_AddObjectToObject(journal, "upload");
+    cJSON_AddNumberToObject(up, "uploaded", upload.uploaded);
+    cJSON_AddNumberToObject(up, "batches", upload.batches);
+    cJSON_AddNumberToObject(up, "publish_failures", upload.publish_failures);
+    cJSON_AddNumberToObject(up, "read_failures", upload.read_failures);
+    cJSON_AddNumberToObject(up, "cursor_failures", upload.cursor_failures);
+    cJSON_AddNumberToObject(up, "cursor_resets", upload.cursor_resets);
+    cJSON_AddNumberToObject(up, "lost_generations", upload.lost_generations);
+    cJSON_AddNumberToObject(up, "skipped_lines", upload.skipped_lines);
+    cJSON_AddBoolToObject(up, "caught_up", upload.caught_up);
+    cJSON_AddNumberToObject(up, "cursor_file", upload.cursor_file);
+    cJSON_AddNumberToObject(up, "cursor_offset", upload.cursor_offset);
+    cJSON_AddNumberToObject(up, "last_upload_uptime_ms",
+                            (double)upload.last_upload_uptime_ms);
+}
+
+void event_journal_get_upload_status(event_journal_upload_status_t *out)
+{
+    if (!out) {
+        return;
+    }
+    if (!s_initialized) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *out = s_upload;
+    xSemaphoreGive(s_mutex);
+}
+
+// Load the saved cursor, or start from the oldest journal file when there is
+// none or it no longer sits on a line boundary (re-sent events are
+// deduplicated by the backend on boot_id + event_sequence). Caller holds
+// s_file_mutex.
+static void load_upload_cursor_locked(void)
+{
+    event_core_cursor_t cursor;
+    bool loaded = event_core_cursor_load(EVENT_UPLOAD_CURSOR_FILE, &cursor);
+    if (!loaded ||
+        !event_core_cursor_valid(
+            EVENT_DIRECTORY, EVENT_JOURNAL_FILE_COUNT, &cursor)) {
+        event_core_cursor_oldest(
+            EVENT_DIRECTORY, EVENT_JOURNAL_FILE_COUNT, &cursor
+        );
+        if (loaded) {
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            s_upload.cursor_resets++;
+            xSemaphoreGive(s_mutex);
+        }
+    }
+    s_upload_cursor = cursor;
+    s_upload_cursor_loaded = true;
+}
+
+void event_journal_upload_tick(event_journal_publish_fn publish)
+{
+    if (!s_initialized || !publish || !sdcard_mounted()) {
+        return;
+    }
+    uint64_t now_ms = (uint64_t)esp_timer_get_time() / 1000U;
+    if (now_ms < s_upload_retry_after_ms) {
+        return;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    uint32_t written = s_status.journal_written;
+    bool idle = s_upload.caught_up && written == s_upload_seen_written;
+    xSemaphoreGive(s_mutex);
+    if (idle) {
+        return;  // nothing appended since the last read found nothing new
+    }
+
+    event_core_cursor_t next;
+    unsigned skipped = 0;
+    xSemaphoreTake(s_file_mutex, portMAX_DELAY);
+    if (!s_upload_cursor_loaded) {
+        load_upload_cursor_locked();
+    }
+    uint32_t generation_at_read = s_rotation_generation;
+    int lines = event_core_read_batch(
+        EVENT_DIRECTORY, EVENT_JOURNAL_FILE_COUNT, &s_upload_cursor,
+        s_upload_batch, sizeof(s_upload_batch), EVENT_UPLOAD_SOFT_BYTES,
+        &next, &skipped
+    );
+    if (lines == 0 && skipped) {
+        // Only oversized lines were found: step past them now.
+        s_upload_cursor = next;
+        event_core_cursor_save(EVENT_UPLOAD_CURSOR_FILE, &s_upload_cursor);
+    }
+    xSemaphoreGive(s_file_mutex);
+
+    if (lines < 0 || skipped) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        if (lines < 0) {
+            s_upload.read_failures++;
+        }
+        s_upload.skipped_lines += skipped;
+        xSemaphoreGive(s_mutex);
+    }
+    if (lines <= 0) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_upload.caught_up = lines == 0;
+        s_upload_seen_written = written;
+        s_upload.cursor_file = s_upload_cursor.file;
+        s_upload.cursor_offset = (uint32_t)s_upload_cursor.offset;
+        xSemaphoreGive(s_mutex);
+        if (lines < 0) {
+            s_upload_retry_after_ms = now_ms + EVENT_UPLOAD_RETRY_MS;
+        }
+        return;
+    }
+
+    if (publish(s_upload_batch) != ESP_OK) {
+        // The cursor stays put; the same lines are retried later. Journaling
+        // this failure would add another line to upload, so only count it.
+        s_upload_retry_after_ms = now_ms + EVENT_UPLOAD_RETRY_MS;
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_upload.publish_failures++;
+        s_upload.caught_up = false;
+        xSemaphoreGive(s_mutex);
+        return;
+    }
+
+    xSemaphoreTake(s_file_mutex, portMAX_DELAY);
+    uint32_t lost = 0;
+    for (uint32_t r = generation_at_read; r != s_rotation_generation; r++) {
+        // Files rotated while the batch was in flight; shift its end too.
+        if (event_core_cursor_rotated(&next, EVENT_JOURNAL_FILE_COUNT)) {
+            lost++;
+        }
+    }
+    s_upload_cursor = next;
+    bool saved = event_core_cursor_save(
+        EVENT_UPLOAD_CURSOR_FILE, &s_upload_cursor
+    );
+    xSemaphoreGive(s_file_mutex);
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_upload.uploaded += (uint32_t)lines;
+    s_upload.batches++;
+    s_upload.lost_generations += lost;
+    if (!saved) {
+        s_upload.cursor_failures++;
+    }
+    s_upload.caught_up = false;
+    s_upload.cursor_file = s_upload_cursor.file;
+    s_upload.cursor_offset = (uint32_t)s_upload_cursor.offset;
+    s_upload.last_upload_uptime_ms = (uint64_t)esp_timer_get_time() / 1000U;
+    xSemaphoreGive(s_mutex);
 }
 
 bool event_journal_visit_events_json(
@@ -400,8 +592,9 @@ void event_journal_init(void)
         "%08" PRIx32 "%08" PRIx32, esp_random(), esp_random()
     );
     s_mutex = xSemaphoreCreateMutex();
+    s_file_mutex = xSemaphoreCreateMutex();
     s_queue = xQueueCreate(EVENT_QUEUE_DEPTH, sizeof(event_record_t));
-    if (!s_mutex || !s_queue) {
+    if (!s_mutex || !s_file_mutex || !s_queue) {
         ESP_LOGE(TAG, "could not initialize event journal");
         return;
     }

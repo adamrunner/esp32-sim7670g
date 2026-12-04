@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "mqtt_client.h"
 #include "nvs.h"
+#include "event_journal_core.h"
 
 struct fake_semaphore {
     bool locked;
@@ -448,6 +449,75 @@ int event_core_append(const char *directory, const char *json,
     (void)max_file_bytes;
     (void)file_count;
     return 0;
+}
+
+int event_core_append_ex(const char *directory, const char *json,
+                         size_t json_len, bool critical,
+                         size_t max_file_bytes, unsigned file_count,
+                         bool *rotated)
+{
+    if (rotated) {
+        *rotated = false;
+    }
+    return event_core_append(directory, json, json_len, critical,
+                             max_file_bytes, file_count);
+}
+
+// The upload cursor never runs here: sdcard_mounted() is false.
+void event_core_cursor_oldest(const char *directory, unsigned file_count,
+                              event_core_cursor_t *cursor)
+{
+    (void)directory;
+    (void)file_count;
+    cursor->file = 0;
+    cursor->offset = 0;
+}
+
+bool event_core_cursor_valid(const char *directory, unsigned file_count,
+                             const event_core_cursor_t *cursor)
+{
+    (void)directory;
+    (void)file_count;
+    (void)cursor;
+    return true;
+}
+
+bool event_core_cursor_rotated(event_core_cursor_t *cursor,
+                               unsigned file_count)
+{
+    (void)cursor;
+    (void)file_count;
+    return false;
+}
+
+int event_core_read_batch(const char *directory, unsigned file_count,
+                          const event_core_cursor_t *cursor, char *output,
+                          size_t output_len, size_t soft_limit,
+                          event_core_cursor_t *next, unsigned *skipped)
+{
+    (void)directory;
+    (void)file_count;
+    (void)output_len;
+    (void)soft_limit;
+    (void)skipped;
+    output[0] = '\0';
+    *next = *cursor;
+    return 0;
+}
+
+bool event_core_cursor_save(const char *path,
+                            const event_core_cursor_t *cursor)
+{
+    (void)path;
+    (void)cursor;
+    return true;
+}
+
+bool event_core_cursor_load(const char *path, event_core_cursor_t *cursor)
+{
+    (void)path;
+    (void)cursor;
+    return false;
 }
 
 void ota_get_status(ota_status_t *out)

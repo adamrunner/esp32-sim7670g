@@ -746,3 +746,16 @@ esp_err_t mqtt_publish_charger_telemetry(const char *payload)
     snprintf(topic, sizeof(topic), MQTT_CHARGER_TOPIC "/%s", device_id);
     return publish_telemetry_to(topic, payload);
 }
+
+esp_err_t mqtt_publish_events(const char *payload)
+{
+    if (!s_client || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    char topic[sizeof(MQTT_EVENTS_TOPIC) + 48];
+    char device_id[48];
+    datalog_device_id(device_id, sizeof(device_id));
+    snprintf(topic, sizeof(topic), MQTT_EVENTS_TOPIC "/%s", device_id);
+    return publish_telemetry_to(topic, payload);
+}

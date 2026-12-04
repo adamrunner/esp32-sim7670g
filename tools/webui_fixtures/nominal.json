@@ -287,7 +287,21 @@
       "write_failures": 0,
       "repaired_tails": 0,
       "last_errno": 0,
-      "last_write_uptime_ms": 1859885
+      "last_write_uptime_ms": 1859885,
+      "upload": {
+        "uploaded": 110,
+        "batches": 31,
+        "publish_failures": 0,
+        "read_failures": 0,
+        "cursor_failures": 0,
+        "cursor_resets": 0,
+        "lost_generations": 0,
+        "skipped_lines": 0,
+        "caught_up": true,
+        "cursor_file": 0,
+        "cursor_offset": 30412,
+        "last_upload_uptime_ms": 1860120
+      }
     },
     "charger": {
       "enabled": true,

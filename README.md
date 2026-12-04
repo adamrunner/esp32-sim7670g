@@ -246,6 +246,18 @@ if the session disappears unexpectedly. Intentional MQTT reconfiguration
 publishes offline and waits for its acknowledgement before replacing the
 client. This state describes the broker session, not vehicle power.
 
+The diagnostic event journal is uploaded from the SD card to
+`bms/events/<device_id>` at QoS 1: newline-delimited schema-v1 events, about
+900 bytes per message, oldest unsent event first. A cursor in
+`/sdcard/events/upload.cursor` advances only after the broker acknowledges a
+batch, so events written during an outage or before a reboot are sent once
+MQTT returns, and the first boot with this firmware uploads the existing
+journal. A stale cursor restarts at the oldest file; the backend
+deduplicates on `boot_id` + `event_sequence`. The broker ACL must allow the
+topic before devices run this firmware: Mosquitto acknowledges a denied
+QoS 1 publish, so events sent to a denied topic would be lost. Progress shows
+in `/api/status` under `event_journal.upload`.
+
 Before rebooting into an OTA target, firmware persists the source and target
 versions in NVS. Successful self-test verification clears that attempt. If the
 bootloader restores the prior image, its first schema-v2 status event reports
