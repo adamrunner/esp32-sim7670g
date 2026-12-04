@@ -27,6 +27,7 @@
 #include "nvs.h"
 
 #include "event_journal.h"
+#include "modem_sim_core.h"
 
 static const char *TAG = "modem";
 // Resource evidence tracks the *internal* heap explicitly: with PSRAM
@@ -835,17 +836,27 @@ static void read_identity(modem_status_t *st)
 
 // Returns how many poll commands succeeded, so the caller can notice a dead
 // AT channel (0 successes) and force a re-sync.
+// Last definite SIM answer from AT+CPIN?; owned by the modem task.
+static modem_sim_state_t s_sim_state = MODEM_SIM_UNKNOWN;
+
 static int poll_once(modem_status_t *st)
 {
     char resp[AT_RESP_MAX];
     char line[96];
     int ok = 0;
 
-    // SIM state (keep the last known value if the query itself fails, e.g.
-    // "+CME ERROR: SIM busy" right after a modem reboot)
-    if (at_cmd("AT+CPIN?", resp, sizeof(resp), 3000) == ESP_OK) {
-        ok++;
-        st->sim_ready = strstr(resp, "READY") != NULL;
+    // SIM state. "+CME ERROR: SIM not inserted" / "SIM failure" are definite
+    // answers and clear sim_ready. Keep the last known value only when there
+    // is no usable answer or the SIM is busy (normal right after a modem
+    // reboot).
+    esp_err_t cpin_err = at_cmd("AT+CPIN?", resp, sizeof(resp), 3000);
+    modem_sim_state_t sim = modem_sim_classify(cpin_err == ESP_OK, resp);
+    if (cpin_err == ESP_OK || sim != MODEM_SIM_UNKNOWN) {
+        ok++;   // the modem answered, even if the answer is a SIM error
+    }
+    if (modem_sim_state_is_definite(sim)) {
+        st->sim_ready = (sim == MODEM_SIM_READY);
+        s_sim_state = sim;
     }
 
     // Signal: +CSQ: <rssi>,<ber>  (dBm = -113 + 2*rssi, 99 = unknown)
@@ -1241,6 +1252,7 @@ static void modem_task(void *arg)
     int pause_fails = 0;
     int previous_reg_status = -1;
     int previous_packet_attached = -1;
+    modem_sim_state_t previous_sim_state = MODEM_SIM_UNKNOWN;
 
     while (1) {
         modem_resource_snapshot();
@@ -1354,6 +1366,7 @@ static void modem_task(void *arg)
                 st.at_ok = true;
                 at_cmd("ATE0", NULL, 0, 2000);         // echo off simplifies parsing
                 at_cmd("AT+COPS=3,0", NULL, 0, 2000);  // long operator names
+                at_cmd("AT+CMEE=2", NULL, 0, 2000);    // verbose +CME ERROR (SIM state)
                 uint32_t baud = 0;
                 uart_get_baudrate(MODEM_UART, &baud);
                 ESP_LOGI(TAG, "modem is responding at %u baud", (unsigned)baud);
@@ -1549,6 +1562,27 @@ static void modem_task(void *arg)
                      st.sim_ready, st.reg_status, st.rssi_dbm,
                      st.operator_name, st.rat,
                      st.ppp_up ? st.ip_addr : "down");
+        }
+
+        if (s_sim_state != previous_sim_state) {
+            char details[64];
+            snprintf(
+                details, sizeof(details), "{\"from\":\"%s\",\"to\":\"%s\"}",
+                modem_sim_state_name(previous_sim_state),
+                modem_sim_state_name(s_sim_state)
+            );
+            bool lost = (s_sim_state != MODEM_SIM_READY);
+            if (lost) {
+                ESP_LOGW(TAG, "SIM state %s -> %s",
+                         modem_sim_state_name(previous_sim_state),
+                         modem_sim_state_name(s_sim_state));
+            }
+            event_journal_emit(
+                "lte", "sim_state_changed",
+                lost ? EVENT_SEVERITY_WARN : EVENT_SEVERITY_INFO,
+                "modem_poll", details, true, 0
+            );
+            previous_sim_state = s_sim_state;
         }
 
         if (st.reg_status != previous_reg_status) {
