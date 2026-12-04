@@ -1,7 +1,8 @@
 # Glance UI Customization Plan
 
-Status: Phases 0 (local dev loop, `tools/webui_dev.py`) and 1 (card registry,
-drag-to-reorder) done. Phases 2+ not started.
+Status: closed 2026-12-03. Phases 0 (local dev loop, `tools/webui_dev.py`) and
+1 (card registry, drag-to-reorder, show/hide) shipped and work in the truck.
+Phases 2–4 were not pursued; revisit them as new work if needed.
 
 ## Purpose
 

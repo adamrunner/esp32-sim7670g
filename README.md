@@ -9,13 +9,14 @@ web UI for monitoring/configuring the cellular connection.
 - [Field reliability remediation](docs/FIELD_RELIABILITY_REMEDIATION_PLAN.md) —
   phased work for cellular recovery, local WiFi access, delivery
   deduplication, durable diagnostics, and field validation.
-- [Supervised modem restart](docs/MODEM_RESTART_PLAN.md)
 - [Low-power operation](docs/LOW_POWER_PLAN.md) — battery-aware radio
   duty-cycling, the board's modem power switch (GPIO21 / DIP SW2-3), and a
   dedicated gateway battery.
-- [OTA reliability and failure traceability](docs/OTA_RELIABILITY_PLAN.md)
-- [Slop audit cleanup and agent handoff](docs/SLOP_AUDIT_CLEANUP_PLAN.md) —
-  scoped cleanup packages, ownership, regression checks, and acceptance criteria.
+
+Finished plans (supervised modem restart, OTA reliability, slop audit
+cleanup, local WebUI stability, Glance UI) are kept for history in
+[`docs/archive/`](docs/archive/). They describe past work and may not match
+the current code.
 
 ## What it does
 

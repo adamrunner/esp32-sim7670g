@@ -13,7 +13,7 @@ destabilizing the field UI:
 The poll loop mirrors main/www/index.html: one sequential cycle of
 ``/api/status``, ``/api/wifi``, ``/api/ota`` every POLL_CYCLE_S seconds, each
 request abandoned after DEADLINE_S. Results are judged against the Phase A
-acceptance bar from docs/LOCAL_WEBUI_STABILITY_PLAN.md and the script exits
+acceptance bar from docs/archive/LOCAL_WEBUI_STABILITY_PLAN.md and the script exits
 nonzero on failure, so a soak can gate later phases mechanically.
 
 Read-only: only GET endpoints are used; nothing is configured or rebooted.

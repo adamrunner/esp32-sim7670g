@@ -30,7 +30,7 @@ states; neither follows automatically from local completion.
 
 Read these before implementation:
 
-- [Field reliability plan](FIELD_RELIABILITY_REMEDIATION_PLAN.md), especially
+- [Field reliability plan](../FIELD_RELIABILITY_REMEDIATION_PLAN.md), especially
   the Phase 2 regression and rollback and passive OTA retry records.
 - [Local WebUI stability plan](LOCAL_WEBUI_STABILITY_PLAN.md), especially
   bounded serialization, socket limits, and the latest Phase B evidence.

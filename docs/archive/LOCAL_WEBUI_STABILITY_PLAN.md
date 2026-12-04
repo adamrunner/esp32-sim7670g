@@ -1,6 +1,8 @@
 # Local WebUI Stability Plan
 
-Status: in progress — Phase A complete and accepted on field evidence
+Status: closed 2026-12-03 — the WebUI has been stable in use. The pending
+items below (Phase B BMS + SD soak, Phase C hardware kill-test) were not run
+before closing. Earlier record: Phase A complete and accepted on field evidence
 (2026-08-17). Phase B: PSRAM plus mbedTLS-in-PSRAM is published as `bffd324`
 and running on the device (2026-08-17). Four of five exit criteria pass; only
 the BMS + SD load soak is outstanding, pending the gateway's return to the

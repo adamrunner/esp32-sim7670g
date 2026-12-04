@@ -35,7 +35,7 @@ extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 // enabled, esp_get_free_heap_size() and MALLOC_CAP_8BIT queries span both
 // pools, so an 8 MB external heap would mask the internal-RAM pressure these
 // counters exist to measure and break continuity with the pre-PSRAM field
-// baseline recorded in docs/LOCAL_WEBUI_STABILITY_PLAN.md. PSRAM is reported
+// baseline recorded in docs/archive/LOCAL_WEBUI_STABILITY_PLAN.md. PSRAM is reported
 // as its own fields instead. With PSRAM disabled these queries return exactly
 // what the previous ones did, so the recorded baseline stays comparable.
 #define WEBUI_INTERNAL_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)

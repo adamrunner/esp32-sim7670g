@@ -38,7 +38,7 @@ static const char *TAG = "ota";
 // enabled, plain esp_get_free_heap_size() and MALLOC_CAP_8BIT queries
 // would include the 8 MB external pool and hide the contiguous-internal
 // allocation pressure that has historically broken TLS here. See
-// docs/LOCAL_WEBUI_STABILITY_PLAN.md (L2, Phase B).
+// docs/archive/LOCAL_WEBUI_STABILITY_PLAN.md (L2, Phase B).
 #define OTA_INTERNAL_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
 

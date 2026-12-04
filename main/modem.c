@@ -32,7 +32,7 @@ static const char *TAG = "modem";
 // Resource evidence tracks the *internal* heap explicitly: with PSRAM
 // enabled, esp_get_free_heap_size() and MALLOC_CAP_8BIT queries would
 // include the 8 MB external pool and hide the internal-RAM pressure these
-// minima exist to measure. See docs/LOCAL_WEBUI_STABILITY_PLAN.md (L2,
+// minima exist to measure. See docs/archive/LOCAL_WEBUI_STABILITY_PLAN.md (L2,
 // Phase B).
 #define MODEM_INTERNAL_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
