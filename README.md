@@ -70,6 +70,15 @@ the current code.
   four files, repairs an interrupted final line at boot, and `fsync`s critical
   transitions. Journal failure counters remain visible and never stop BMS
   collection, MQTT, WiFi, or HTTP service.
+  A broker outage costs a handful of lines, not one per ~15 s reconnect
+  attempt (`main/mqtt_outage_core.c`): the first `mqtt`/`disconnected` and
+  the first `mqtt`/`error` of a run are journaled, then at most one
+  `mqtt`/`still_disconnected` summary per 10 minutes
+  (`{"outage_ms","attempts","errors","last_error_type"}`, counts since the
+  previous summary). An `error_type` not yet seen in the outage is journaled
+  at once; a switch back to a known type at most once per summary window.
+  The recovering `mqtt`/`connected` event adds the outage's `outage_ms`,
+  `attempts`, and `errors`.
 - **JBD BMS monitor** (`main/bms.c`) — polls the JBD BMS on the 4S4P LiFePO4
   house battery over UART2 (TX=GPIO1, RX=GPIO2 by default, 9600 8N1; confirm
   against the header before wiring). TX/RX are reconfigurable from the web UI

@@ -19,6 +19,7 @@
 
 #include "datalog.h"
 #include "event_journal.h"
+#include "mqtt_outage_core.h"
 #include "ota.h"
 #include "timesync.h"
 
@@ -50,6 +51,9 @@ static bool s_ever_connected;
 static bool s_time_status_published;
 static bool s_availability_requested;
 static TickType_t s_availability_last_attempt;
+// Guarded by s_mutex. Decides which outage events are journaled (see
+// mqtt_outage_core.h); the emits themselves happen outside the mutex.
+static mqtt_outage_t s_outage = {.run_error_type = -1, .last_error_type = -1};
 
 typedef enum {
     STATUS_REASON_BOOT = 0,
@@ -158,6 +162,23 @@ static esp_err_t save_config(const mqtt_config_t *cfg)
     return err;
 }
 
+static uint64_t uptime_ms(void)
+{
+    return (uint64_t)esp_timer_get_time() / 1000U;
+}
+
+static void emit_outage_summary(const mqtt_outage_summary_t *summary)
+{
+    char details[128];
+    if (!mqtt_outage_summary_json(summary, details, sizeof(details))) {
+        strlcpy(details, "{}", sizeof(details));
+    }
+    event_journal_emit(
+        "mqtt", "still_disconnected", EVENT_SEVERITY_WARN, "outage_summary",
+        details, false, 0
+    );
+}
+
 static void set_last_error(const char *msg)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -185,10 +206,20 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base,
         s_status.availability_requested_count++;
         s_status.availability_last_requested_uptime_ms =
             (uint64_t)esp_timer_get_time() / 1000U;
+        mqtt_outage_recovery_t recovery;
+        bool recovered = mqtt_outage_on_connect(&s_outage, uptime_ms(),
+                                                &recovery);
         xSemaphoreGive(s_mutex);
+        char connected_details[128];
+        if (!mqtt_outage_connected_json(recovered, &recovery,
+                                        connected_details,
+                                        sizeof(connected_details))) {
+            strlcpy(connected_details, "{\"session_up\":true}",
+                    sizeof(connected_details));
+        }
         event_journal_emit(
             "mqtt", "connected", EVENT_SEVERITY_INFO, "broker_session",
-            "{\"session_up\":true}", true, 0
+            connected_details, true, 0
         );
         bool time_already_valid = timesync_valid();
         xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -217,7 +248,7 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base,
             xSemaphoreGive(s_mutex);
         }
         break;
-    case MQTT_EVENT_DISCONNECTED:
+    case MQTT_EVENT_DISCONNECTED: {
         s_connected = false;
         s_rollback_msg_id = -1;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -225,13 +256,24 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base,
         s_status.last_disconnect_uptime_ms =
             (uint64_t)esp_timer_get_time() / 1000U;
         s_status.availability_confirmed = false;
+        mqtt_outage_summary_t summary;
+        unsigned log = mqtt_outage_on_disconnect(&s_outage, uptime_ms(),
+                                                 &summary);
         xSemaphoreGive(s_mutex);
-        ESP_LOGW(TAG, "disconnected from broker");
-        event_journal_emit(
-            "mqtt", "disconnected", EVENT_SEVERITY_WARN, "broker_session",
-            "{\"session_up\":false}", true, 0
-        );
+        if (log & MQTT_OUTAGE_LOG_EVENT) {
+            ESP_LOGW(TAG, "disconnected from broker");
+            event_journal_emit(
+                "mqtt", "disconnected", EVENT_SEVERITY_WARN, "broker_session",
+                "{\"session_up\":false}", true, 0
+            );
+        } else {
+            ESP_LOGD(TAG, "reconnect attempt failed");
+        }
+        if (log & MQTT_OUTAGE_LOG_SUMMARY) {
+            emit_outage_summary(&summary);
+        }
         break;
+    }
     case MQTT_EVENT_PUBLISHED:
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_status.puback_count++;
@@ -256,27 +298,39 @@ static void mqtt_event_handler(void *arg, esp_event_base_t base,
             }
         }
         break;
-    case MQTT_EVENT_ERROR:
+    case MQTT_EVENT_ERROR: {
+        int error_type = (int)event->error_handle->error_type;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_status.error_count++;
         s_status.last_error_uptime_ms =
             (uint64_t)esp_timer_get_time() / 1000U;
+        // Errors on a live session keep the plain 30 s limit; during an
+        // outage the tracker already bounds them, so a new error_type is
+        // never swallowed by that limiter.
+        uint32_t interval_ms = s_outage.connected ? 30000 : 0;
+        mqtt_outage_summary_t summary;
+        unsigned log = mqtt_outage_on_error(&s_outage, uptime_ms(),
+                                            error_type, &summary);
         xSemaphoreGive(s_mutex);
         if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
             set_last_error("transport error (broker unreachable?)");
         } else if (event->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
             set_last_error("connection refused (bad credentials?)");
         }
-        char details[64];
-        snprintf(
-            details, sizeof(details), "{\"error_type\":%d}",
-            (int)event->error_handle->error_type
-        );
-        event_journal_emit(
-            "mqtt", "error", EVENT_SEVERITY_ERROR, "client_error",
-            details, true, 30000
-        );
+        if (log & MQTT_OUTAGE_LOG_EVENT) {
+            char details[64];
+            snprintf(details, sizeof(details), "{\"error_type\":%d}",
+                     error_type);
+            event_journal_emit(
+                "mqtt", "error", EVENT_SEVERITY_ERROR, "client_error",
+                details, true, interval_ms
+            );
+        }
+        if (log & MQTT_OUTAGE_LOG_SUMMARY) {
+            emit_outage_summary(&summary);
+        }
         break;
+    }
     default:
         break;
     }
@@ -621,6 +675,10 @@ void mqtt_maintenance_tick(void)
 {
     TickType_t now = xTaskGetTickCount();
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    // Keeps the outage summary coming even if esp-mqtt stops reporting
+    // attempts (e.g. a stuck client); normally the attempts drive it.
+    mqtt_outage_summary_t summary;
+    unsigned outage_log = mqtt_outage_poll(&s_outage, uptime_ms(), &summary);
     bool should_publish =
         s_connected && s_availability_requested &&
         (s_availability_last_attempt == 0 ||
@@ -631,6 +689,9 @@ void mqtt_maintenance_tick(void)
     }
     xSemaphoreGive(s_mutex);
 
+    if (outage_log & MQTT_OUTAGE_LOG_SUMMARY) {
+        emit_outage_summary(&summary);
+    }
     if (!should_publish) {
         return;
     }

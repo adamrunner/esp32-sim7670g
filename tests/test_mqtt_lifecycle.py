@@ -32,6 +32,7 @@ class MqttLifecycleHostTests(unittest.TestCase):
                 "-I",
                 str(IDF_CJSON),
                 str(REPOSITORY_ROOT / "main" / "mqtt.c"),
+                str(REPOSITORY_ROOT / "main" / "mqtt_outage_core.c"),
                 str(REPOSITORY_ROOT / "main" / "event_journal.c"),
                 str(REPOSITORY_ROOT / "tests" / "mqtt_lifecycle_test.c"),
                 str(IDF_CJSON / "cJSON.c"),
@@ -102,6 +103,19 @@ class MqttLifecycleHostTests(unittest.TestCase):
                 self.assertEqual(
                     result.returncode, 0, f"{scenario}: {result.stderr}"
                 )
+
+    def test_long_outage_journals_transitions_and_summaries_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = self.build_harness(directory)
+            result = subprocess.run(
+                [str(executable), "long-outage"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("outage journal lines: 21", result.stdout)
 
 if __name__ == "__main__":
     unittest.main()

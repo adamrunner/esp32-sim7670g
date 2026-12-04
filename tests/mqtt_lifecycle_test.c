@@ -67,6 +67,7 @@ static bool s_track_event_allocations;
 static bool s_expect_next_event_allocation;
 static size_t s_event_allocations_outstanding;
 static size_t s_event_allocation_starts;
+static int64_t s_now_us = 1000;
 
 static void *tracked_cjson_malloc(size_t size)
 {
@@ -113,6 +114,7 @@ static void reset_fakes(void)
     s_expect_next_event_allocation = false;
     s_event_allocations_outstanding = 0;
     s_event_allocation_starts = 0;
+    s_now_us = 1000;
     memset(&s_nvs_config, 0, sizeof(s_nvs_config));
     s_nvs_config.enabled = true;
     strcpy(s_nvs_config.uri, "mqtt://test.invalid:1883");
@@ -566,7 +568,7 @@ esp_reset_reason_t esp_reset_reason(void)
 
 int64_t esp_timer_get_time(void)
 {
-    return 1000;
+    return s_now_us;
 }
 
 void esp_crt_bundle_attach(void)
@@ -766,6 +768,109 @@ static void test_status_task_retries_then_exits(int scenario)
     }
 }
 
+typedef struct {
+    unsigned connected;
+    unsigned disconnected;
+    unsigned errors;
+    unsigned summaries;
+    unsigned other;
+    char last_connected_details[192];
+    char last_summary_details[192];
+} journal_tally_t;
+
+static bool tally_journal_event(const cJSON *event, size_t index,
+                                void *context)
+{
+    (void)index;
+    journal_tally_t *tally = context;
+    const cJSON *component = cJSON_GetObjectItemCaseSensitive(event,
+                                                              "component");
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(event, "event");
+    const cJSON *details = cJSON_GetObjectItemCaseSensitive(event, "details");
+    assert(cJSON_IsString(component) && cJSON_IsString(name));
+    assert(cJSON_IsObject(details));
+    char *printed = cJSON_PrintUnformatted(details);
+    assert(printed);
+    if (strcmp(component->valuestring, "mqtt") != 0) {
+        tally->other++;
+    } else if (strcmp(name->valuestring, "connected") == 0) {
+        tally->connected++;
+        snprintf(tally->last_connected_details,
+                 sizeof(tally->last_connected_details), "%s", printed);
+    } else if (strcmp(name->valuestring, "disconnected") == 0) {
+        tally->disconnected++;
+    } else if (strcmp(name->valuestring, "error") == 0) {
+        tally->errors++;
+    } else if (strcmp(name->valuestring, "still_disconnected") == 0) {
+        tally->summaries++;
+        snprintf(tally->last_summary_details,
+                 sizeof(tally->last_summary_details), "%s", printed);
+    } else {
+        tally->other++;
+    }
+    cJSON_free(printed);
+    return true;
+}
+
+// Drive the production handler through a 3 h, 700-attempt broker outage the
+// way esp-mqtt reports it (ERROR then DISCONNECTED per attempt).
+static void test_long_outage_journal_is_bounded(void)
+{
+    reset_fakes();
+    event_journal_init();
+    mqtt_init();
+    assert(s_mqtt_event_handler);
+
+    esp_mqtt_event_t connected = {0};
+    s_mqtt_event_handler(NULL, NULL, MQTT_EVENT_CONNECTED, &connected);
+
+    const int64_t start_us = 60LL * 1000000LL;
+    const int attempts = 700;
+    const int64_t spacing_us = 3LL * 3600LL * 1000000LL / attempts;
+    esp_mqtt_error_codes_t transport = {
+        .error_type = MQTT_ERROR_TYPE_TCP_TRANSPORT,
+    };
+    for (int i = 0; i < attempts; i++) {
+        s_now_us = start_us + i * spacing_us;
+        esp_mqtt_event_t error = {.error_handle = &transport};
+        s_mqtt_event_handler(NULL, NULL, MQTT_EVENT_ERROR, &error);
+        esp_mqtt_event_t disconnected = {0};
+        s_mqtt_event_handler(NULL, NULL, MQTT_EVENT_DISCONNECTED,
+                             &disconnected);
+        mqtt_maintenance_tick();
+    }
+    s_now_us = start_us + attempts * spacing_us;
+    s_mqtt_event_handler(NULL, NULL, MQTT_EVENT_CONNECTED, &connected);
+
+    mqtt_status_t status;
+    mqtt_get_status(&status);
+    assert(status.disconnect_count == (uint32_t)attempts);
+    assert(status.error_count == (uint32_t)attempts);
+
+    journal_tally_t tally = {0};
+    assert(event_journal_visit_events_json(
+        EVENT_JOURNAL_RING_CAPACITY, tally_journal_event, &tally));
+    assert(tally.connected == 2);
+    assert(tally.disconnected == 1);
+    assert(tally.errors == 1);
+    assert(tally.summaries == 17);
+    unsigned mqtt_lines = tally.connected + tally.disconnected +
+                          tally.errors + tally.summaries;
+    assert(mqtt_lines < 25);
+    assert(strstr(tally.last_summary_details, "\"last_error_type\":1"));
+    char expected[128];
+    snprintf(expected, sizeof(expected),
+             "{\"session_up\":true,\"outage_ms\":%lld,"
+             "\"attempts\":%d,\"errors\":%d}",
+             (long long)(attempts * spacing_us / 1000), attempts, attempts);
+    assert(strcmp(tally.last_connected_details, expected) == 0);
+
+    event_journal_status_t journal;
+    event_journal_get_status(&journal);
+    assert(journal.rate_limited == 0);
+    printf("outage journal lines: %u\n", mqtt_lines);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1 || strcmp(argv[1], "a1") == 0) {
@@ -784,6 +889,8 @@ int main(int argc, char **argv)
         test_status_task_retries_then_exits(2);
     } else if (strcmp(argv[1], "status-enqueue-failure") == 0) {
         test_status_task_retries_then_exits(3);
+    } else if (strcmp(argv[1], "long-outage") == 0) {
+        test_long_outage_journal_is_bounded();
     } else {
         return 2;
     }
