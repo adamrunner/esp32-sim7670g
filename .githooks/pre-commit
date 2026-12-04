@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run the host test suite before every commit (~3 s).
+# Enable once per clone:  git config core.hooksPath .githooks
+# Skip in an emergency:   git commit --no-verify
+set -euo pipefail
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+if ! output="$("$REPO_ROOT/tools/test.sh" 2>&1)"; then
+    printf '%s\n' "$output" >&2
+    echo "pre-commit: host tests failed; commit aborted (see above)." >&2
+    exit 1
+fi

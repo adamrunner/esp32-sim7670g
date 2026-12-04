@@ -3,16 +3,17 @@
 Run the complete host suite from the repository root:
 
 ```sh
-DEVELOPER_DIR=/Library/Developer/CommandLineTools \
-PYTHONDONTWRITEBYTECODE=1 \
-/opt/homebrew/bin/python3 -m unittest discover -s tests -v
+tools/test.sh        # add -v for per-test output
 ```
 
-The `DEVELOPER_DIR` override is only needed on hosts whose selected Apple
-developer directory cannot find a working compiler. Use an available Python
-and C compiler elsewhere. The Python discovery command includes the browser
-tests through `test_webui_browser.py`; the browser harness can also be run
-directly with `node tests/webui_browser_test.js`.
+The wrapper picks a Python 3 and falls back to the Command Line Tools
+compiler (`DEVELOPER_DIR`) when the selected Apple developer directory has
+none. The suite includes the browser tests through `test_webui_browser.py`;
+the browser harness can also be run directly with
+`node tests/webui_browser_test.js`.
+
+`.githooks/pre-commit` runs the suite before every commit. Enable it once per
+clone with `git config core.hooksPath .githooks`.
 
 ## What each group verifies
 
@@ -41,8 +42,11 @@ directly with `node tests/webui_browser_test.js`.
   `test_field_safety_contracts.py` checks exact tracked configuration values and
   selected wiring/disabled-action boundaries. `test_modem_cleanup.py` checks
   compatibility fields and that the intended active recovery branches remain
-  present. These checks do not prove working DHCP offers, socket closure,
-  modem recovery, resource headroom, or other runtime behavior.
+  present. `test_readme_contracts.py` enforces README rules: GNSS polled not
+  streamed, no CMUX, blank default APN with the denied-attach self-heal, no
+  password values in JSON, and append-only BMS/charger CSV columns. These
+  checks do not prove working DHCP offers, socket closure, modem recovery,
+  resource headroom, or other runtime behavior.
 - **Recovery design model:** `test_recovery_policy.py` exercises the host-only
   proposal in `tools/recovery_policy.py`. Firmware does not call this model, so
   these examples are not evidence that automatic recovery is implemented or
